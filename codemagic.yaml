@@ -7,10 +7,9 @@ workflows:
       xcode: 27.1
       groups:
         - telegram_build
-    cache:
-      cache_paths:
-        - $HOME/telegram-bazel-cache
     scripts:
+      - name: Initialize source submodules
+        script: git submodule update --init --recursive
       - name: Prepare app configuration
         script: |
           set -euo pipefail
@@ -49,6 +48,9 @@ workflows:
             --buildNumber="$BUILD_NUMBER" \
             --configuration=release_arm64 \
             --outputBuildArtifactsPath="$CM_BUILD_DIR/device-build-artifacts"
+    cache:
+      cache_paths:
+        - $HOME/telegram-bazel-cache
     artifacts:
       - device-build-artifacts/Telegram.ipa
 
@@ -60,10 +62,9 @@ workflows:
       xcode: 27.1
       groups:
         - telegram_build
-    cache:
-      cache_paths:
-        - $HOME/telegram-bazel-cache
     scripts:
+      - name: Initialize source submodules
+        script: git submodule update --init --recursive
       - name: Prepare app configuration
         script: |
           set -euo pipefail
@@ -101,5 +102,8 @@ workflows:
             --buildNumber="$BUILD_NUMBER" \
             --configuration=release_sim_arm64 \
             --outputBuildArtifactsPath="$CM_BUILD_DIR/build-artifacts"
+    cache:
+      cache_paths:
+        - $HOME/telegram-bazel-cache
     artifacts:
       - build-artifacts/Telegram.ipa
