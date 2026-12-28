@@ -1,4 +1,57 @@
 workflows:
+  ios-device-sideload-build:
+    name: LingoLink iPhone device IPA (unsigned for sideloading)
+    max_build_duration: 120
+    instance_type: mac_mini_m2
+    environment:
+      xcode: 27.1
+      groups:
+        - telegram_build
+    cache:
+      cache_paths:
+        - $HOME/telegram-bazel-cache
+    scripts:
+      - name: Prepare app configuration
+        script: |
+          set -euo pipefail
+          : "${TELEGRAM_API_ID:?Add TELEGRAM_API_ID to the telegram_build variable group}"
+          : "${TELEGRAM_API_HASH:?Add TELEGRAM_API_HASH to the telegram_build variable group}"
+
+          python3 - <<'PY'
+          import json
+          import os
+
+          config = {
+              "bundle_id": os.environ.get("IOS_BUNDLE_ID", "com.lingolink.telegram"),
+              "api_id": os.environ["TELEGRAM_API_ID"],
+              "api_hash": os.environ["TELEGRAM_API_HASH"],
+              "team_id": os.environ.get("IOS_TEAM_ID", ""),
+              "is_internal_build": "true",
+              "is_appstore_build": "false",
+              "appstore_id": "0",
+              "app_specific_url_scheme": "tg",
+              "premium_iap_product_id": "",
+              "enable_siri": False,
+              "enable_icloud": False,
+          }
+
+          with open(".codemagic-build-config.json", "w", encoding="utf-8") as config_file:
+              json.dump(config, config_file)
+          PY
+      - name: Build unsigned iPhone device IPA
+        script: |
+          python3 build-system/Make/Make.py \
+            --cacheDir="$HOME/telegram-bazel-cache" \
+            build \
+            --configurationPath="$CM_BUILD_DIR/.codemagic-build-config.json" \
+            --xcodeManagedCodesigning \
+            --disableProvisioningProfiles \
+            --buildNumber="$BUILD_NUMBER" \
+            --configuration=release_arm64 \
+            --outputBuildArtifactsPath="$CM_BUILD_DIR/device-build-artifacts"
+    artifacts:
+      - device-build-artifacts/Telegram.ipa
+
   ios-simulator-build:
     name: LingoLink Telegram iOS Simulator
     max_build_duration: 120
