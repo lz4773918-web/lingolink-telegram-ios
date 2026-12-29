@@ -1,6 +1,6 @@
 workflows:
   ios-device-sideload-build:
-    name: LingoLink iPhone device IPA (unsigned for sideloading)
+    name: LingoLink iPhone device IPA (Windows sideloading)
     max_build_duration: 120
     instance_type: mac_mini_m2
     environment:
@@ -37,14 +37,15 @@ workflows:
           with open(".codemagic-build-config.json", "w", encoding="utf-8") as config_file:
               json.dump(config, config_file)
           PY
-      - name: Build unsigned iPhone device IPA
+      - name: Build iPhone device IPA for sideloading
         script: |
+          python3 build-system/Make/ImportCertificates.py \
+            --path build-system/fake-codesigning/certs
           python3 build-system/Make/Make.py \
             --cacheDir="$HOME/telegram-bazel-cache" \
             build \
             --configurationPath="$CM_BUILD_DIR/.codemagic-build-config.json" \
-            --xcodeManagedCodesigning \
-            --disableProvisioningProfiles \
+            --codesigningInformationPath=build-system/fake-codesigning \
             --buildNumber="$BUILD_NUMBER" \
             --configuration=release_arm64 \
             --outputBuildArtifactsPath="$CM_BUILD_DIR/device-build-artifacts"
