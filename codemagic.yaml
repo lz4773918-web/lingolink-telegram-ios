@@ -41,15 +41,20 @@ workflows:
           PY
       - name: Install Metal Toolchain
         script: xcodebuild -downloadComponent MetalToolchain
+      - name: Generate current verification profiles
+        script: |
+          python3 build-system/Make/Make.py \
+            generate-verification-profiles \
+            --configurationPath="$CM_BUILD_DIR/.codemagic-build-config.json" \
+            --codesigningInformationPath=build-system/fake-codesigning \
+            --destination="$CM_BUILD_DIR/build-input/verification-codesigning"
       - name: Build iPhone device IPA for sideloading
         script: |
-          python3 build-system/Make/ImportCertificates.py \
-            --path build-system/fake-codesigning/certs
           python3 build-system/Make/Make.py \
             --cacheDir="$HOME/telegram-bazel-cache" \
             build \
             --configurationPath="$CM_BUILD_DIR/.codemagic-build-config.json" \
-            --codesigningInformationPath=build-system/fake-codesigning \
+            --codesigningInformationPath="$CM_BUILD_DIR/build-input/verification-codesigning" \
             --buildNumber="$BUILD_NUMBER" \
             --configuration=release_arm64 \
             --outputBuildArtifactsPath="$CM_BUILD_DIR/device-build-artifacts"

@@ -7,6 +7,7 @@ import plistlib
 import argparse
 import subprocess
 import base64
+from datetime import datetime, timedelta, timezone
 
 from BuildEnvironment import run_executable_with_output, check_run_system
 
@@ -117,6 +118,14 @@ def process_provisioning_profile(source, destination, certificate_data, signing_
 
     # Remove the DER-Encoded-Profile (signature)
     run_executable_with_output('plutil', arguments=['-remove', 'DER-Encoded-Profile', parsed_plist_file])
+
+    # The checked-in verification profiles expire. They are re-signed with the
+    # repository's fake certificate below and are only used for local/CI build
+    # verification before a sideloading tool replaces the signature.
+    verification_expiration = (datetime.now(timezone.utc) + timedelta(days=3650)).strftime('%Y-%m-%dT%H:%M:%SZ')
+    run_executable_with_output('plutil', arguments=[
+        '-replace', 'ExpirationDate', '-date', verification_expiration, parsed_plist_file
+    ], check_result=True)
 
     # Sign with the certificate from the temporary keychain
     run_executable_with_output('security', arguments=[
