@@ -39,6 +39,8 @@ workflows:
           with open(".codemagic-build-config.json", "w", encoding="utf-8") as config_file:
               json.dump(config, config_file)
           PY
+      - name: Install Metal Toolchain
+        script: xcodebuild -downloadComponent MetalToolchain
       - name: Build iPhone device IPA for sideloading
         script: |
           python3 build-system/Make/ImportCertificates.py \
