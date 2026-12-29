@@ -21,10 +21,12 @@ workflows:
           import os
 
           config = {
-              "bundle_id": os.environ.get("IOS_BUNDLE_ID", "com.lingolink.telegram"),
+              # The repository's verification provisioning profiles are pinned to the
+              # upstream Telegram application identifier. Sideloading will re-sign it.
+              "bundle_id": "ph.telegra.Telegraph",
               "api_id": os.environ["TELEGRAM_API_ID"],
               "api_hash": os.environ["TELEGRAM_API_HASH"],
-              "team_id": os.environ.get("IOS_TEAM_ID", ""),
+              "team_id": "C67CF9S4VU",
               "is_internal_build": "true",
               "is_appstore_build": "false",
               "appstore_id": "0",
