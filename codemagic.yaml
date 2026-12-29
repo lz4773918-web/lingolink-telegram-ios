@@ -43,11 +43,14 @@ workflows:
         script: xcodebuild -downloadComponent MetalToolchain
       - name: Generate current verification profiles
         script: |
+          mkdir -p "$CM_BUILD_DIR/build-input/verification-codesigning/certs"
+          cp build-system/fake-codesigning/certs/* \
+            "$CM_BUILD_DIR/build-input/verification-codesigning/certs/"
           python3 build-system/Make/Make.py \
             generate-verification-profiles \
             --configurationPath="$CM_BUILD_DIR/.codemagic-build-config.json" \
             --codesigningInformationPath=build-system/fake-codesigning \
-            --destination="$CM_BUILD_DIR/build-input/verification-codesigning"
+            --destination="$CM_BUILD_DIR/build-input/verification-codesigning/profiles"
       - name: Build iPhone device IPA for sideloading
         script: |
           python3 build-system/Make/Make.py \
