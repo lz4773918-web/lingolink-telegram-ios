@@ -34,6 +34,7 @@ PKG_CONFIG="$SOURCE_DIR/pkg-config"
 # Bazel checks out source files without executable bits on some hosts. FFmpeg
 # locates this bundled wrapper through PATH, so make it executable explicitly.
 chmod +x "$PKG_CONFIG"
+chmod +x "$GAS_PREPROCESSOR_PATH"
 export PATH="$SOURCE_DIR:$PATH"
 
 LIB_NAMES="libavcodec libavformat libavutil libswresample"
@@ -103,7 +104,7 @@ then
 	for A in $ARCHS; do
 		case "$A" in linux_*) IS_LINUX=true ;; esac
 	done
-	if [ "$IS_LINUX" = "false" ] && [ ! `which "$GAS_PREPROCESSOR_PATH"` ]; then
+	if [ "$IS_LINUX" = "false" ] && [ ! -x "$GAS_PREPROCESSOR_PATH" ]; then
 		echo '$GAS_PREPROCESSOR_PATH not found.'
 		exit 1
 	fi
