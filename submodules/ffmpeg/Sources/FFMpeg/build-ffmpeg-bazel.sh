@@ -30,11 +30,6 @@ SCRATCH="$BUILD_DIR/scratch"
 THIN="$BUILD_DIR/thin"
 
 PKG_CONFIG="$SOURCE_DIR/pkg-config"
-
-# Bazel checks out source files without executable bits on some hosts. FFmpeg
-# locates this bundled wrapper through PATH, so make it executable explicitly.
-chmod +x "$PKG_CONFIG"
-chmod +x "$GAS_PREPROCESSOR_PATH"
 export PATH="$SOURCE_DIR:$PATH"
 
 LIB_NAMES="libavcodec libavformat libavutil libswresample"
@@ -113,8 +108,18 @@ then
 		echo "FFmpeg source not found at $SOURCE"
 		exit 1
 	fi
-	# Bazel's copied source tree may not preserve executable bits.
-	chmod +x "$SOURCE/configure"
+	# Bazel's copied source tree may not preserve executable bits. Prepare and
+	# validate every FFmpeg entry point before starting the configure/build work.
+	for TOOL in "$PKG_CONFIG" "$GAS_PREPROCESSOR_PATH" "$SOURCE/configure"; do
+		if [ ! -f "$TOOL" ]; then
+			echo "Required FFmpeg build tool is missing: $TOOL"
+			exit 1
+		fi
+		if ! chmod +x "$TOOL"; then
+			echo "Could not make FFmpeg build tool executable: $TOOL"
+			exit 1
+		fi
+	done
 
 	for RAW_ARCH in $ARCHS
 	do
