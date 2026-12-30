@@ -113,6 +113,8 @@ then
 		echo "FFmpeg source not found at $SOURCE"
 		exit 1
 	fi
+	# Bazel's copied source tree may not preserve executable bits.
+	chmod +x "$SOURCE/configure"
 
 	for RAW_ARCH in $ARCHS
 	do
