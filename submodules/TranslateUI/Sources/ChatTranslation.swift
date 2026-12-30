@@ -269,7 +269,9 @@ public func translateMessageIds(context: AccountContext, messageIds: [EngineMess
                                 var attributes = message.attributes
                                 attributes.removeAll(where: { ($0 as? TranslationMessageAttribute)?.toLang == targetLanguage })
                                 attributes.append(TranslationMessageAttribute(text: text, entities: [], toLang: targetLanguage))
-                                transaction.updateMessage(id, update: { current in current.withUpdatedAttributes(attributes) })
+                                transaction.updateMessage(id, update: { current in
+                                    return .update(StoreMessage(id: current.id, customStableId: nil, globallyUniqueId: current.globallyUniqueId, groupingKey: current.groupingKey, threadId: current.threadId, timestamp: current.timestamp, flags: StoreMessageFlags(current.flags), tags: current.tags, globalTags: current.globalTags, localTags: current.localTags, forwardInfo: current.forwardInfo.map(StoreMessageForwardInfo.init), authorId: current.author?.id, text: current.text, attributes: attributes, media: current.media))
+                                })
                             }
                         }.start()
                     }

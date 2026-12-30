@@ -15,7 +15,7 @@ public final class LingoLinkResultController: ViewController {
         self.title = "LingoLink 翻译"
     }
 
-    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    required init(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     override public func loadDisplayNode() {
         self.displayNode = ViewControllerTracingNode()
