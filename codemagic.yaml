@@ -19,13 +19,21 @@ workflows:
           python3 - <<'PY'
           import json
           import os
+          import re
+
+          api_id_text = os.environ["TELEGRAM_API_ID"].strip()
+          if not re.fullmatch(r"[0-9]+", api_id_text):
+              raise SystemExit("TELEGRAM_API_ID must contain only digits from my.telegram.org")
+          api_hash = os.environ["TELEGRAM_API_HASH"].strip()
+          if not re.fullmatch(r"[0-9a-fA-F]{32}", api_hash):
+              raise SystemExit("TELEGRAM_API_HASH must be the 32-character API hash from my.telegram.org")
 
           config = {
               # The repository's verification provisioning profiles are pinned to the
               # upstream Telegram application identifier. Sideloading will re-sign it.
               "bundle_id": "ph.telegra.Telegraph",
-              "api_id": os.environ["TELEGRAM_API_ID"],
-              "api_hash": os.environ["TELEGRAM_API_HASH"],
+              "api_id": int(api_id_text),
+              "api_hash": api_hash,
               "team_id": "C67CF9S4VU",
               "is_internal_build": "true",
               "is_appstore_build": "false",
@@ -87,11 +95,19 @@ workflows:
           python3 - <<'PY'
           import json
           import os
+          import re
+
+          api_id_text = os.environ["TELEGRAM_API_ID"].strip()
+          if not re.fullmatch(r"[0-9]+", api_id_text):
+              raise SystemExit("TELEGRAM_API_ID must contain only digits from my.telegram.org")
+          api_hash = os.environ["TELEGRAM_API_HASH"].strip()
+          if not re.fullmatch(r"[0-9a-fA-F]{32}", api_hash):
+              raise SystemExit("TELEGRAM_API_HASH must be the 32-character API hash from my.telegram.org")
 
           config = {
               "bundle_id": os.environ.get("IOS_BUNDLE_ID", "com.lingolink.telegram"),
-              "api_id": os.environ["TELEGRAM_API_ID"],
-              "api_hash": os.environ["TELEGRAM_API_HASH"],
+              "api_id": int(api_id_text),
+              "api_hash": api_hash,
               "team_id": os.environ.get("IOS_TEAM_ID", ""),
               "is_internal_build": "true",
               "is_appstore_build": "false",
