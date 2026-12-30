@@ -31,6 +31,9 @@ THIN="$BUILD_DIR/thin"
 
 PKG_CONFIG="$SOURCE_DIR/pkg-config"
 
+# Bazel checks out source files without executable bits on some hosts. FFmpeg
+# locates this bundled wrapper through PATH, so make it executable explicitly.
+chmod +x "$PKG_CONFIG"
 export PATH="$SOURCE_DIR:$PATH"
 
 LIB_NAMES="libavcodec libavformat libavutil libswresample"
@@ -89,12 +92,12 @@ done
 
 if [ "$COMPILE" ]
 then
-	if [ ! `which pkg-config` ]; then
+	if [ ! -x "$PKG_CONFIG" ]; then
 		echo 'pkg-config not found'
 		exit 1
 	else
 		echo "PATH=$PATH"
-		echo "pkg-config=$(which pkg-config)"
+		echo "pkg-config=$PKG_CONFIG"
 	fi
 	IS_LINUX=false
 	for A in $ARCHS; do
