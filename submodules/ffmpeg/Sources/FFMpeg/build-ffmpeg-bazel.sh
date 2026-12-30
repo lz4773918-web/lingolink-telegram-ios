@@ -104,6 +104,9 @@ then
 			exit 1
 		fi
 	done
+	# FFmpeg's configure script directly executes helpers such as
+	# ffbuild/version.sh. Normalize those copied helper scripts as well.
+	find "$SOURCE" -type f -name '*.sh' -exec chmod +x {} +
 
 	if [ ! -x "$PKG_CONFIG" ]; then
 		echo 'pkg-config not found'
