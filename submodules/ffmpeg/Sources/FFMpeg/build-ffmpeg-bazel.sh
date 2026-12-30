@@ -88,6 +88,23 @@ done
 
 if [ "$COMPILE" ]
 then
+	if [ ! -r "$SOURCE" ]; then
+		echo "FFmpeg source not found at $SOURCE"
+		exit 1
+	fi
+	# Bazel's copied source tree may not preserve executable bits. Prepare and
+	# validate every FFmpeg entry point before checking or invoking it.
+	for TOOL in "$PKG_CONFIG" "$GAS_PREPROCESSOR_PATH" "$SOURCE/configure"; do
+		if [ ! -f "$TOOL" ]; then
+			echo "Required FFmpeg build tool is missing: $TOOL"
+			exit 1
+		fi
+		if ! chmod +x "$TOOL"; then
+			echo "Could not make FFmpeg build tool executable: $TOOL"
+			exit 1
+		fi
+	done
+
 	if [ ! -x "$PKG_CONFIG" ]; then
 		echo 'pkg-config not found'
 		exit 1
@@ -103,23 +120,6 @@ then
 		echo '$GAS_PREPROCESSOR_PATH not found.'
 		exit 1
 	fi
-
-	if [ ! -r $SOURCE ]; then
-		echo "FFmpeg source not found at $SOURCE"
-		exit 1
-	fi
-	# Bazel's copied source tree may not preserve executable bits. Prepare and
-	# validate every FFmpeg entry point before starting the configure/build work.
-	for TOOL in "$PKG_CONFIG" "$GAS_PREPROCESSOR_PATH" "$SOURCE/configure"; do
-		if [ ! -f "$TOOL" ]; then
-			echo "Required FFmpeg build tool is missing: $TOOL"
-			exit 1
-		fi
-		if ! chmod +x "$TOOL"; then
-			echo "Could not make FFmpeg build tool executable: $TOOL"
-			exit 1
-		fi
-	done
 
 	for RAW_ARCH in $ARCHS
 	do
