@@ -21,6 +21,11 @@ private final class LingoLinkChatSettingsController: ViewController {
     private let autoSwitch = UISwitch()
     private let sendingLanguageButton = UIButton(type: .system)
     private let accountStatusLabel = UILabel()
+    private let toggleDetailLabel = UILabel()
+    private let receiveValueLabel = UILabel()
+    private var signedInDisposable: Disposable?
+    private var readingLanguageDisposable: Disposable?
+    private var signInButton: UIButton?
 
     init(context: AccountContext, peerKey: String, peerTitle: String) {
         self.context = context
@@ -69,7 +74,7 @@ private final class LingoLinkChatSettingsController: ViewController {
         content.addArrangedSubview(heading)
 
         let subtitle = UILabel()
-        subtitle.text = "翻译设置只对这个聊天生效。关闭后，消息按原文收发。"
+        subtitle.text = "是否自动翻译和发送目标语言只对这个聊天生效；收到消息的目标语言为全局设置。"
         subtitle.font = .systemFont(ofSize: 15)
         subtitle.textColor = theme.itemSecondaryTextColor
         subtitle.numberOfLines = 0
@@ -78,7 +83,6 @@ private final class LingoLinkChatSettingsController: ViewController {
         let card = UIView()
         card.backgroundColor = theme.itemBlocksBackgroundColor
         card.layer.cornerRadius = 16
-        card.layer.cornerCurve = .continuous
         card.translatesAutoresizingMaskIntoConstraints = false
         let cardStack = UIStackView()
         cardStack.axis = .vertical
@@ -104,16 +108,17 @@ private final class LingoLinkChatSettingsController: ViewController {
         toggleTitle.text = "双向自动翻译"
         toggleTitle.font = .systemFont(ofSize: 17, weight: .semibold)
         toggleTitle.textColor = theme.itemPrimaryTextColor
-        let toggleDetail = UILabel()
-        toggleDetail.text = "自动翻译收到的消息，并翻译你发出的文字"
-        toggleDetail.font = .systemFont(ofSize: 13)
-        toggleDetail.textColor = theme.itemSecondaryTextColor
-        toggleDetail.numberOfLines = 0
+        self.toggleDetailLabel.text = "自动翻译收到的消息，并翻译你发出的文字"
+        self.toggleDetailLabel.font = .systemFont(ofSize: 13)
+        self.toggleDetailLabel.textColor = theme.itemSecondaryTextColor
+        self.toggleDetailLabel.numberOfLines = 0
         toggleCopy.addArrangedSubview(toggleTitle)
-        toggleCopy.addArrangedSubview(toggleDetail)
+        toggleCopy.addArrangedSubview(self.toggleDetailLabel)
         toggleRow.addArrangedSubview(toggleCopy)
         self.autoSwitch.onTintColor = theme.itemAccentColor
         self.autoSwitch.isOn = LingoLinkTranslationService.shared.isAutoTranslationEnabled(peerKey: self.peerKey)
+        self.autoSwitch.accessibilityLabel = "当前聊天双向自动翻译"
+        self.autoSwitch.accessibilityHint = "只影响这个聊天中的收发消息"
         self.autoSwitch.addTarget(self, action: #selector(self.toggleAutomaticTranslation), for: .valueChanged)
         toggleRow.addArrangedSubview(self.autoSwitch)
         cardStack.addArrangedSubview(toggleRow)
@@ -155,8 +160,13 @@ private final class LingoLinkChatSettingsController: ViewController {
         self.sendingLanguageButton.setTitle(nil, for: .normal)
         self.sendingLanguageButton.titleLabel?.font = .systemFont(ofSize: 16, weight: .semibold)
         self.sendingLanguageButton.setTitleColor(theme.itemAccentColor, for: .normal)
+        self.sendingLanguageButton.backgroundColor = theme.itemAccentColor.withAlphaComponent(0.10)
+        self.sendingLanguageButton.layer.cornerRadius = 9
+        self.sendingLanguageButton.contentEdgeInsets = UIEdgeInsets(top: 7, left: 10, bottom: 7, right: 10)
         self.sendingLanguageButton.contentHorizontalAlignment = .right
         self.sendingLanguageButton.addTarget(self, action: #selector(self.chooseSendingLanguage), for: .touchUpInside)
+        self.sendingLanguageButton.accessibilityLabel = "设置当前聊天发送翻译语言"
+        self.sendingLanguageButton.accessibilityHint = "选择只应用于当前聊天的发送目标语言"
         languageRow.addArrangedSubview(self.sendingLanguageButton)
         cardStack.addArrangedSubview(languageRow)
         self.updateSendingLanguageTitle()
@@ -194,25 +204,44 @@ private final class LingoLinkChatSettingsController: ViewController {
         receiveCopy.addArrangedSubview(receiveTitle)
         receiveCopy.addArrangedSubview(receiveDetail)
         receiveRow.addArrangedSubview(receiveCopy)
-        let receiveValue = UILabel()
-        receiveValue.text = LingoLinkTranslationService.shared.readingTargetLanguage.uppercased()
-        receiveValue.font = .systemFont(ofSize: 16, weight: .semibold)
-        receiveValue.textColor = theme.itemSecondaryTextColor
-        receiveRow.addArrangedSubview(receiveValue)
+        self.receiveValueLabel.text = LingoLinkTranslationService.shared.readingTargetLanguage.uppercased()
+        self.receiveValueLabel.font = .systemFont(ofSize: 16, weight: .semibold)
+        self.receiveValueLabel.textColor = theme.itemSecondaryTextColor
+        self.receiveValueLabel.accessibilityLabel = "收到消息翻译语言"
+        self.receiveValueLabel.accessibilityValue = self.receiveValueLabel.text
+        receiveRow.addArrangedSubview(self.receiveValueLabel)
         cardStack.addArrangedSubview(receiveRow)
 
         self.accountStatusLabel.font = .systemFont(ofSize: 13)
         self.accountStatusLabel.textColor = theme.itemSecondaryTextColor
         self.accountStatusLabel.numberOfLines = 0
         content.addArrangedSubview(self.accountStatusLabel)
-        if !LingoLinkTranslationService.shared.isSignedIn {
-            let signInButton = UIButton(type: .system)
-            signInButton.setTitle("登录 LingoLink 以使用翻译", for: .normal)
-            signInButton.titleLabel?.font = .systemFont(ofSize: 16, weight: .semibold)
-            signInButton.addTarget(self, action: #selector(self.openSignIn), for: .touchUpInside)
-            content.addArrangedSubview(signInButton)
-        }
+        let signInButton = UIButton(type: .system)
+        signInButton.setTitle("登录 LingoLink 以使用翻译", for: .normal)
+        signInButton.setTitleColor(.white, for: .normal)
+        signInButton.titleLabel?.font = .systemFont(ofSize: 16, weight: .semibold)
+        signInButton.backgroundColor = theme.itemAccentColor
+        signInButton.layer.cornerRadius = 11
+        signInButton.heightAnchor.constraint(equalToConstant: 48).isActive = true
+        signInButton.addTarget(self, action: #selector(self.openSignIn), for: .touchUpInside)
+        signInButton.accessibilityLabel = "登录 LingoLink 以使用翻译"
+        self.signInButton = signInButton
+        content.addArrangedSubview(signInButton)
         self.updateAccountStatus()
+        self.signedInDisposable = (LingoLinkTranslationService.shared.signedInSignal |> deliverOnMainQueue).startStrict(next: { [weak self] _ in
+            self?.updateAccountStatus()
+        })
+        self.readingLanguageDisposable = (LingoLinkTranslationService.shared.readingLanguageSignal |> deliverOnMainQueue).startStrict(next: { [weak self] language in
+            guard let self else { return }
+            self.receiveValueLabel.text = language.uppercased()
+            self.receiveValueLabel.accessibilityValue = language.uppercased()
+            self.updateAccountStatus()
+        })
+    }
+
+    deinit {
+        self.signedInDisposable?.dispose()
+        self.readingLanguageDisposable?.dispose()
     }
 
     @objc private func toggleAutomaticTranslation() {
@@ -229,6 +258,7 @@ private final class LingoLinkChatSettingsController: ViewController {
                 guard let self else { return }
                 LingoLinkTranslationService.shared.setSendingTargetLanguage(code, peerKey: self.peerKey)
                 self.updateSendingLanguageTitle()
+                self.updateAccountStatus()
             }))
         }
         picker.addAction(UIAlertAction(title: self.context.sharedContext.currentPresentationData.with { $0 }.strings.Common_Cancel, style: .cancel))
@@ -240,13 +270,25 @@ private final class LingoLinkChatSettingsController: ViewController {
     }
 
     private func updateSendingLanguageTitle() {
-        self.sendingLanguageButton.setTitle(LingoLinkTranslationService.shared.sendingTargetLanguage(peerKey: self.peerKey).uppercased() + "  ›", for: .normal)
+        let language = LingoLinkTranslationService.shared.sendingTargetLanguage(peerKey: self.peerKey).uppercased()
+        self.sendingLanguageButton.setTitle(language + "  ›", for: .normal)
+        self.sendingLanguageButton.accessibilityValue = language
     }
 
     private func updateAccountStatus() {
-        self.accountStatusLabel.text = LingoLinkTranslationService.shared.isSignedIn
-            ? "翻译只在此聊天开启时运行；其他聊天保持原样。"
-            : "当前未登录。开启后会保存此聊天的选择，登录 LingoLink 后即可翻译。"
+        self.signInButton?.isHidden = LingoLinkTranslationService.shared.isSignedIn
+        if LingoLinkTranslationService.shared.isSignedIn {
+            if self.autoSwitch.isOn {
+                self.toggleDetailLabel.text = "已开启 · 收到翻译为 \(LingoLinkTranslationService.shared.readingTargetLanguage.uppercased())，发出翻译为 \(LingoLinkTranslationService.shared.sendingTargetLanguage(peerKey: self.peerKey).uppercased())"
+                self.accountStatusLabel.text = "仅影响这个聊天。关闭后，其他聊天和消息不会受影响。"
+            } else {
+                self.toggleDetailLabel.text = "已关闭 · 此聊天的消息保持原文"
+                self.accountStatusLabel.text = "开启后才会自动翻译这个聊天。其他联系人可单独设置。"
+            }
+        } else {
+            self.toggleDetailLabel.text = self.autoSwitch.isOn ? "已保存选择 · 登录后开始翻译" : "登录后可只翻译选中的聊天"
+            self.accountStatusLabel.text = "当前未登录 LingoLink。你的联系人选择会保留，登录后即可使用。"
+        }
     }
 
     @objc private func openSignIn() {
@@ -254,7 +296,7 @@ private final class LingoLinkChatSettingsController: ViewController {
     }
 }
 
-private final class LingoLinkSignInController: ViewController {
+private final class LingoLinkSignInController: ViewController, UITextFieldDelegate {
     private let context: AccountContext
     private let emailField = UITextField()
     private let passwordField = UITextField()
@@ -276,60 +318,242 @@ private final class LingoLinkSignInController: ViewController {
     override func loadDisplayNode() {
         self.displayNode = ViewControllerTracingNode()
         let presentationData = self.context.sharedContext.currentPresentationData.with { $0 }
-        self.displayNode.backgroundColor = presentationData.theme.chatList.backgroundColor
-        let stack = UIStackView(arrangedSubviews: [emailField, passwordField, signInButton, registerButton, readingLanguageButton, languageButton, logoutButton, statusLabel])
-        stack.axis = .vertical; stack.spacing = 14; stack.translatesAutoresizingMaskIntoConstraints = false
-        self.displayNode.view.addSubview(stack)
+        let theme = presentationData.theme.list
+        self.displayNode.backgroundColor = theme.plainBackgroundColor
+
+        let scrollView = UIScrollView()
+        scrollView.translatesAutoresizingMaskIntoConstraints = false
+        scrollView.keyboardDismissMode = .interactive
+        self.displayNode.view.addSubview(scrollView)
         NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: self.displayNode.view.safeAreaLayoutGuide.leadingAnchor, constant: 24),
-            stack.trailingAnchor.constraint(equalTo: self.displayNode.view.safeAreaLayoutGuide.trailingAnchor, constant: -24),
-            stack.centerYAnchor.constraint(equalTo: self.displayNode.view.centerYAnchor),
-            emailField.heightAnchor.constraint(equalToConstant: 46), passwordField.heightAnchor.constraint(equalToConstant: 46),
-            signInButton.heightAnchor.constraint(equalToConstant: 46), logoutButton.heightAnchor.constraint(equalToConstant: 42)
+            scrollView.leadingAnchor.constraint(equalTo: self.displayNode.view.leadingAnchor),
+            scrollView.trailingAnchor.constraint(equalTo: self.displayNode.view.trailingAnchor),
+            scrollView.topAnchor.constraint(equalTo: self.displayNode.view.safeAreaLayoutGuide.topAnchor),
+            scrollView.bottomAnchor.constraint(equalTo: self.displayNode.view.bottomAnchor)
         ])
-        emailField.placeholder = "LingoLink 邮箱"; emailField.borderStyle = .roundedRect
-        emailField.keyboardType = .emailAddress; emailField.autocapitalizationType = .none; emailField.autocorrectionType = .no
+
+        let stack = UIStackView()
+        stack.axis = .vertical
+        stack.spacing = 18
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        scrollView.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.leadingAnchor, constant: 18),
+            stack.trailingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.trailingAnchor, constant: -18),
+            stack.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor, constant: 24),
+            stack.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor, constant: -24),
+            stack.widthAnchor.constraint(equalTo: scrollView.frameLayoutGuide.widthAnchor, constant: -36)
+        ])
+
+        let heading = UILabel()
+        heading.text = "LingoLink 翻译"
+        heading.font = .systemFont(ofSize: 25, weight: .bold)
+        heading.textColor = theme.itemPrimaryTextColor
+        stack.addArrangedSubview(heading)
+        let subtitle = UILabel()
+        subtitle.text = "登录账号，设置双向翻译语言。每个聊天可单独决定是否自动翻译。"
+        subtitle.font = .systemFont(ofSize: 15)
+        subtitle.textColor = theme.itemSecondaryTextColor
+        subtitle.numberOfLines = 0
+        stack.addArrangedSubview(subtitle)
+
+        let accountCard = self.makeCard(backgroundColor: theme.itemBlocksBackgroundColor)
+        let accountStack = UIStackView()
+        accountStack.axis = .vertical
+        accountStack.spacing = 12
+        accountStack.translatesAutoresizingMaskIntoConstraints = false
+        accountCard.addSubview(accountStack)
+        NSLayoutConstraint.activate([
+            accountStack.leadingAnchor.constraint(equalTo: accountCard.leadingAnchor, constant: 16),
+            accountStack.trailingAnchor.constraint(equalTo: accountCard.trailingAnchor, constant: -16),
+            accountStack.topAnchor.constraint(equalTo: accountCard.topAnchor, constant: 16),
+            accountStack.bottomAnchor.constraint(equalTo: accountCard.bottomAnchor, constant: -16)
+        ])
+        stack.addArrangedSubview(accountCard)
+
+        self.configureTextField(self.emailField, placeholder: "LingoLink 邮箱", theme: theme)
+        self.emailField.keyboardType = .emailAddress
+        self.emailField.autocapitalizationType = .none
+        self.emailField.autocorrectionType = .no
+        self.emailField.delegate = self
         emailField.textContentType = .username
-        passwordField.placeholder = "密码"; passwordField.borderStyle = .roundedRect; passwordField.isSecureTextEntry = true; passwordField.textContentType = .password
-        signInButton.setTitle("登录 LingoLink", for: .normal); signInButton.addTarget(self, action: #selector(signIn), for: .touchUpInside)
-        registerButton.setTitle("注册 LingoLink 账号", for: .normal); registerButton.addTarget(self, action: #selector(registerAccount), for: .touchUpInside)
-        readingLanguageButton.setTitle("收到消息翻译成：\(LingoLinkTranslationService.shared.readingTargetLanguage.uppercased())", for: .normal); readingLanguageButton.addTarget(self, action: #selector(changeReadingLanguage), for: .touchUpInside)
-        languageButton.setTitle("发送消息翻译成：\(LingoLinkTranslationService.shared.sendingTargetLanguage.uppercased())", for: .normal); languageButton.addTarget(self, action: #selector(changeSendingLanguage), for: .touchUpInside)
-        logoutButton.setTitle("退出 LingoLink", for: .normal); logoutButton.addTarget(self, action: #selector(logout), for: .touchUpInside)
-        statusLabel.numberOfLines = 0; statusLabel.textAlignment = .center; statusLabel.textColor = presentationData.theme.list.itemSecondaryTextColor
-        statusLabel.text = LingoLinkTranslationService.shared.isSignedIn ? "已登录。聊天自动翻译将使用 LingoLink。" : "登录后即可使用 LingoLink 翻译。"
+        accountStack.addArrangedSubview(self.emailField)
+        self.configureTextField(self.passwordField, placeholder: "密码", theme: theme)
+        self.passwordField.isSecureTextEntry = true
+        self.passwordField.textContentType = .password
+        self.passwordField.returnKeyType = .done
+        self.passwordField.delegate = self
+        accountStack.addArrangedSubview(self.passwordField)
+        self.emailField.heightAnchor.constraint(equalToConstant: 48).isActive = true
+        self.passwordField.heightAnchor.constraint(equalToConstant: 48).isActive = true
+
+        self.signInButton.setTitle("登录 LingoLink", for: .normal)
+        self.signInButton.setTitleColor(.white, for: .normal)
+        self.signInButton.titleLabel?.font = .systemFont(ofSize: 16, weight: .semibold)
+        self.signInButton.backgroundColor = theme.itemAccentColor
+        self.signInButton.layer.cornerRadius = 11
+        self.signInButton.heightAnchor.constraint(equalToConstant: 48).isActive = true
+        self.signInButton.addTarget(self, action: #selector(signIn), for: .touchUpInside)
+        accountStack.addArrangedSubview(self.signInButton)
+
+        self.registerButton.setTitle("注册 LingoLink 账号", for: .normal)
+        self.registerButton.setTitleColor(theme.itemAccentColor, for: .normal)
+        self.registerButton.titleLabel?.font = .systemFont(ofSize: 15, weight: .semibold)
+        self.registerButton.heightAnchor.constraint(equalToConstant: 42).isActive = true
+        self.registerButton.addTarget(self, action: #selector(registerAccount), for: .touchUpInside)
+        accountStack.addArrangedSubview(self.registerButton)
+
+        let languageCard = self.makeCard(backgroundColor: theme.itemBlocksBackgroundColor)
+        let languageStack = UIStackView()
+        languageStack.axis = .vertical
+        languageStack.spacing = 10
+        languageStack.translatesAutoresizingMaskIntoConstraints = false
+        languageCard.addSubview(languageStack)
+        NSLayoutConstraint.activate([
+            languageStack.leadingAnchor.constraint(equalTo: languageCard.leadingAnchor, constant: 16),
+            languageStack.trailingAnchor.constraint(equalTo: languageCard.trailingAnchor, constant: -16),
+            languageStack.topAnchor.constraint(equalTo: languageCard.topAnchor, constant: 14),
+            languageStack.bottomAnchor.constraint(equalTo: languageCard.bottomAnchor, constant: -14)
+        ])
+        stack.addArrangedSubview(languageCard)
+
+        self.configureLanguageButton(self.readingLanguageButton, title: "收到消息翻译成", value: LingoLinkTranslationService.shared.readingTargetLanguage, color: theme.itemAccentColor)
+        self.readingLanguageButton.addTarget(self, action: #selector(self.changeReadingLanguage), for: .touchUpInside)
+        languageStack.addArrangedSubview(self.readingLanguageButton)
+        self.configureLanguageButton(self.languageButton, title: "默认发送语言", value: LingoLinkTranslationService.shared.sendingTargetLanguage, color: theme.itemAccentColor)
+        self.languageButton.addTarget(self, action: #selector(self.changeSendingLanguage), for: .touchUpInside)
+        languageStack.addArrangedSubview(self.languageButton)
+
+        self.statusLabel.numberOfLines = 0
+        self.statusLabel.textAlignment = .left
+        self.statusLabel.font = .systemFont(ofSize: 13)
+        self.statusLabel.textColor = theme.itemSecondaryTextColor
+        stack.addArrangedSubview(self.statusLabel)
+
+        self.logoutButton.setTitle("退出 LingoLink", for: .normal)
+        self.logoutButton.setTitleColor(theme.itemSecondaryTextColor, for: .normal)
+        self.logoutButton.titleLabel?.font = .systemFont(ofSize: 15, weight: .medium)
+        self.logoutButton.heightAnchor.constraint(equalToConstant: 42).isActive = true
+        self.logoutButton.addTarget(self, action: #selector(self.logout), for: .touchUpInside)
+        stack.addArrangedSubview(self.logoutButton)
+        self.updateAuthControls()
+        self.updateStatus(LingoLinkTranslationService.shared.isSignedIn ? "已登录。自动翻译只会作用于单独开启的聊天。" : "登录后即可使用 LingoLink 翻译。", isError: false)
+    }
+
+    private func makeCard(backgroundColor: UIColor) -> UIView {
+        let view = UIView()
+        view.backgroundColor = backgroundColor
+        view.layer.cornerRadius = 14
+        view.layer.masksToBounds = true
+        return view
+    }
+
+    private func configureTextField(_ field: UITextField, placeholder: String, theme: PresentationThemeList) {
+        field.placeholder = placeholder
+        field.borderStyle = .roundedRect
+        field.backgroundColor = theme.plainBackgroundColor
+        field.textColor = theme.itemPrimaryTextColor
+        field.tintColor = theme.itemAccentColor
+        field.clearButtonMode = .whileEditing
+        field.returnKeyType = .next
+    }
+
+    private func configureLanguageButton(_ button: UIButton, title: String, value: String, color: UIColor) {
+        button.contentHorizontalAlignment = .left
+        button.titleLabel?.font = .systemFont(ofSize: 16, weight: .medium)
+        button.setTitleColor(color, for: .normal)
+        button.heightAnchor.constraint(equalToConstant: 42).isActive = true
+        self.updateLanguageButtonTitle(button, title: title, value: value)
+        button.accessibilityHint = "点按选择翻译语言"
+    }
+
+    private func updateLanguageButtonTitle(_ button: UIButton, title: String, value: String) {
+        button.setTitle("\(title)  ·  \(value.uppercased())   ›", for: .normal)
+        button.accessibilityLabel = "\(title)，当前 \(value.uppercased())"
+    }
+
+    private func updateStatus(_ text: String, isError: Bool) {
+        let theme = self.context.sharedContext.currentPresentationData.with { $0 }.theme.list
+        self.statusLabel.text = text
+        self.statusLabel.textColor = isError ? theme.itemDestructiveColor : theme.itemSecondaryTextColor
+    }
+
+    private func updateAuthControls() {
+        let isSignedIn = LingoLinkTranslationService.shared.isSignedIn
+        self.emailField.isHidden = isSignedIn
+        self.passwordField.isHidden = isSignedIn
+        self.signInButton.isHidden = isSignedIn
+        self.registerButton.isHidden = isSignedIn
+        self.logoutButton.isHidden = !isSignedIn
+    }
+
+    func textFieldShouldReturn(_ textField: UITextField) -> Bool {
+        if textField === self.emailField {
+            self.passwordField.becomeFirstResponder()
+        } else {
+            self.passwordField.resignFirstResponder()
+            self.signIn()
+        }
+        return true
     }
 
     @objc private func signIn() {
         guard let email = emailField.text?.trimmingCharacters(in: .whitespacesAndNewlines), !email.isEmpty,
               let password = passwordField.text, !password.isEmpty else {
-            statusLabel.text = "请输入邮箱和密码。"; return
+            self.updateStatus("请输入邮箱和密码。", isError: true)
+            return
         }
-        signInButton.isEnabled = false; statusLabel.text = "正在登录…"
+        signInButton.isEnabled = false
+        registerButton.isEnabled = false
+        signInButton.alpha = 0.62
+        registerButton.alpha = 0.62
+        self.updateStatus("正在登录…", isError: false)
         LingoLinkTranslationService.shared.login(email: email, password: password) { [weak self] result in
-            guard let self else { return }; self.signInButton.isEnabled = true
+            guard let self else { return }
+            self.signInButton.isEnabled = true
+            self.registerButton.isEnabled = true
+            self.signInButton.alpha = 1.0
+            self.registerButton.alpha = 1.0
             switch result {
-            case .success: self.statusLabel.text = "登录成功。现在可以使用 LingoLink 翻译。"
-            case let .failure(error): self.statusLabel.text = error.localizedDescription
+            case .success:
+                self.updateAuthControls()
+                self.updateStatus("登录成功。自动翻译只会作用于单独开启的聊天。", isError: false)
+            case let .failure(error):
+                self.updateStatus(error.localizedDescription, isError: true)
             }
         }
     }
 
     @objc private func logout() {
-        LingoLinkTranslationService.shared.logout(); statusLabel.text = "已退出 LingoLink。"
+        LingoLinkTranslationService.shared.logout()
+        self.updateAuthControls()
+        self.updateStatus("已退出 LingoLink。", isError: false)
     }
 
     @objc private func registerAccount() {
         guard let email = emailField.text?.trimmingCharacters(in: .whitespacesAndNewlines), !email.isEmpty,
               let password = passwordField.text, password.count >= 10 else {
-            statusLabel.text = "请输入邮箱和至少 10 位密码。"; return
+            self.updateStatus("请输入邮箱和至少 10 位密码。", isError: true)
+            return
         }
-        registerButton.isEnabled = false; statusLabel.text = "正在创建 LingoLink 账号…"
+        registerButton.isEnabled = false
+        signInButton.isEnabled = false
+        registerButton.alpha = 0.62
+        signInButton.alpha = 0.62
+        self.updateStatus("正在创建 LingoLink 账号…", isError: false)
         LingoLinkTranslationService.shared.register(email: email, password: password) { [weak self] result in
-            guard let self else { return }; self.registerButton.isEnabled = true
+            guard let self else { return }
+            self.registerButton.isEnabled = true
+            self.signInButton.isEnabled = true
+            self.registerButton.alpha = 1.0
+            self.signInButton.alpha = 1.0
             switch result {
-            case .success: self.statusLabel.text = LingoLinkTranslationService.shared.isSignedIn ? "注册并登录成功。" : "注册已提交；如需验证邮箱或授权此设备，请先完成对应步骤，再登录。"
-            case let .failure(error): self.statusLabel.text = error.localizedDescription
+            case .success:
+                let signedIn = LingoLinkTranslationService.shared.isSignedIn
+                self.updateAuthControls()
+                self.updateStatus(signedIn ? "注册并登录成功。" : "注册已提交；如需验证邮箱或授权此设备，请完成验证后再登录。", isError: false)
+            case let .failure(error):
+                self.updateStatus(error.localizedDescription, isError: true)
             }
         }
     }
@@ -344,15 +568,21 @@ private final class LingoLinkSignInController: ViewController {
 
     private func presentLanguagePicker(from sourceView: UIView, title: String, reading: Bool) {
         let languages = [("简体中文", "zh"), ("English", "en"), ("日本語", "ja"), ("한국어", "ko"), ("Français", "fr"), ("Deutsch", "de"), ("Español", "es"), ("Русский", "ru")]
+        let currentLanguage = reading ? LingoLinkTranslationService.shared.readingTargetLanguage : LingoLinkTranslationService.shared.sendingTargetLanguage
         let alert = UIAlertController(title: title, message: nil, preferredStyle: .actionSheet)
         for (name, code) in languages {
-            alert.addAction(UIAlertAction(title: name, style: .default, handler: { [weak self] _ in
+            let optionTitle = code == currentLanguage ? "✓  \(name)" : name
+            alert.addAction(UIAlertAction(title: optionTitle, style: .default, handler: { [weak self] _ in
+                guard let self else { return }
+                let accentColor = self.context.sharedContext.currentPresentationData.with { $0 }.theme.list.itemAccentColor
                 if reading {
                     LingoLinkTranslationService.shared.setReadingLanguage(code)
-                    self?.readingLanguageButton.setTitle("收到消息翻译成：\(code.uppercased())", for: .normal)
+                    self.updateLanguageButtonTitle(self.readingLanguageButton, title: "收到消息翻译成", value: code)
+                    self.readingLanguageButton.setTitleColor(accentColor, for: .normal)
                 } else {
                     LingoLinkTranslationService.shared.setSendingLanguage(code)
-                    self?.languageButton.setTitle("发送消息翻译成：\(code.uppercased())", for: .normal)
+                    self.updateLanguageButtonTitle(self.languageButton, title: "默认发送语言", value: code)
+                    self.languageButton.setTitleColor(accentColor, for: .normal)
                 }
             }))
         }

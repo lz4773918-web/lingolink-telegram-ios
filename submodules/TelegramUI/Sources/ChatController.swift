@@ -8727,11 +8727,11 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
             guard let self else { return }
             presentLingoLinkSignIn(context: self.context, present: { [weak self] controller in self?.push(controller) })
         }))
-        alert.addAction(UIAlertAction(title: "取消", style: .cancel))
         alert.addAction(UIAlertAction(title: "聊天更多选项", style: .default, handler: { [weak self] _ in
             guard let self else { return }
             self.moreBarButton.contextAction?(self.moreBarButton.containerNode, nil)
         }))
+        alert.addAction(UIAlertAction(title: "取消", style: .cancel))
         if let popover = alert.popoverPresentationController {
             if let buttonItem = self.moreInfoNavigationButton?.buttonItem {
                 popover.barButtonItem = buttonItem
