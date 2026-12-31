@@ -1058,6 +1058,24 @@ public extension TelegramEngine {
             }
             |> ignoreValues
         }
+
+        public func storeLocallyTranslatedMessages(messageIds: [EngineMessage.Id], texts: [String], toLang: String) -> Signal<Never, NoError> {
+            return self.account.postbox.transaction { transaction -> Void in
+                for (messageId, text) in zip(messageIds, texts) {
+                    transaction.updateMessage(messageId, update: { currentMessage in
+                        guard !currentMessage.attributes.contains(where: { ($0 as? TranslationMessageAttribute)?.toLang == toLang }) else {
+                            return .skip
+                        }
+                        let storeForwardInfo = currentMessage.forwardInfo.flatMap(StoreMessageForwardInfo.init)
+                        var attributes = currentMessage.attributes
+                        attributes.removeAll(where: { ($0 as? TranslationMessageAttribute)?.toLang == toLang })
+                        attributes.append(TranslationMessageAttribute(text: text, entities: [], toLang: toLang))
+                        return .update(StoreMessage(id: currentMessage.id, customStableId: nil, globallyUniqueId: currentMessage.globallyUniqueId, groupingKey: currentMessage.groupingKey, threadId: currentMessage.threadId, timestamp: currentMessage.timestamp, flags: StoreMessageFlags(currentMessage.flags), tags: currentMessage.tags, globalTags: currentMessage.globalTags, localTags: currentMessage.localTags, forwardInfo: storeForwardInfo, authorId: currentMessage.author?.id, text: currentMessage.text, attributes: attributes, media: currentMessage.media))
+                    })
+                }
+            }
+            |> ignoreValues
+        }
         
         /// Sets one key of the message's local derived data, keeping its other keys; nil removes the key. (The variant
         /// below replaces all of it.)

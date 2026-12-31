@@ -1,6 +1,5 @@
 import Foundation
 import NaturalLanguage
-import Postbox
 import SwiftSignalKit
 import TelegramCore
 import AccountContext
@@ -264,21 +263,10 @@ public func translateMessageIds(context: AccountContext, messageIds: [EngineMess
             return Signal { subscriber in
                 LingoLinkTranslationService.shared.translate(texts: texts, fromLang: fromLang, toLang: targetLanguage) { result in
                     if case let .success(translations) = result, translations.count == ids.count {
-                        let _ = context.account.postbox.transaction { transaction -> Void in
-                            for (id, text) in zip(ids, translations) {
-                                guard let message = transaction.getMessage(id), !message.attributes.contains(where: { ($0 as? TranslationMessageAttribute)?.toLang == targetLanguage }) else { continue }
-                                var attributes = message.attributes
-                                attributes.removeAll(where: { ($0 as? TranslationMessageAttribute)?.toLang == targetLanguage })
-                                attributes.append(TranslationMessageAttribute(text: text, entities: [], toLang: targetLanguage))
-                                transaction.updateMessage(id, update: { current in
-                                    var forwardInfo: StoreMessageForwardInfo?
-                                    if let currentForwardInfo = current.forwardInfo {
-                                        forwardInfo = StoreMessageForwardInfo(authorId: currentForwardInfo.author?.id, sourceId: currentForwardInfo.source?.id, sourceMessageId: currentForwardInfo.sourceMessageId, date: currentForwardInfo.date, authorSignature: currentForwardInfo.authorSignature, psaType: currentForwardInfo.psaType, flags: currentForwardInfo.flags)
-                                    }
-                                    return .update(StoreMessage(id: current.id, customStableId: nil, globallyUniqueId: current.globallyUniqueId, groupingKey: current.groupingKey, threadId: current.threadId, timestamp: current.timestamp, flags: StoreMessageFlags(current.flags), tags: current.tags, globalTags: current.globalTags, localTags: current.localTags, forwardInfo: forwardInfo, authorId: current.author?.id, text: current.text, attributes: attributes, media: current.media))
-                                })
-                            }
-                        }.start()
+                        let _ = context.engine.messages.storeLocallyTranslatedMessages(messageIds: ids, texts: translations, toLang: targetLanguage).start(completed: {
+                            subscriber.putCompletion()
+                        })
+                        return
                     }
                     subscriber.putCompletion()
                 }
