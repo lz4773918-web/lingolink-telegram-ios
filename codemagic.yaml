@@ -64,6 +64,15 @@ workflows:
           set -euo pipefail
           python3 build-system/Make/ImportCertificates.py \
             --path "$CM_BUILD_DIR/build-input/verification-codesigning/certs"
+          openssl pkcs12 \
+            -in "$CM_BUILD_DIR/build-input/verification-codesigning/certs/SelfSigned.p12" \
+            -passin pass: -nokeys -legacy \
+            | openssl x509 -outform DER \
+                -out "$CM_BUILD_DIR/build-input/verification-codesigning/certs/SelfSignedIdentity.cer"
+          security add-trusted-cert \
+            -r trustRoot -p codeSign \
+            -k temp.keychain \
+            "$CM_BUILD_DIR/build-input/verification-codesigning/certs/SelfSignedIdentity.cer"
           identity_output="$(security find-identity -v -p codesigning temp.keychain)"
           printf '%s\n' "$identity_output"
           if ! printf '%s\n' "$identity_output" | grep -Eq '[1-9][0-9]* valid identities found'; then
