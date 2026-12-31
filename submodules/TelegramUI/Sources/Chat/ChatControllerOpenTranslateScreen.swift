@@ -10,6 +10,7 @@ import TranslateUI
 import UndoUI
 import TextProcessingScreen
 import ChatRichTextEditorComposer
+import PresentationDataUtils
 
 extension ChatControllerImpl {
     /// Opens the translation sheet for a message's text or, for a rich message, its page (`.rich`), which the sheet
