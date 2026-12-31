@@ -360,7 +360,7 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
                 }
                 
                 var rawText: String
-                let attributedText: NSAttributedString
+                var attributedText: NSAttributedString
                 var messageEntities: [MessageTextEntity]?
                 
                 var mediaDuration: Double? = nil
@@ -386,6 +386,7 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
                 
                 var isSummaryApplied = false
                 var isTranslating = false
+                var inlineTranslation: (text: String, label: String)?
                 if let invoice {
                     rawText = invoice.description
                 } else if let story {
@@ -437,13 +438,14 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
                                 isTranslating = false
                                 isSummaryApplied = true
                             } else if let attribute = item.message.attributes.first(where: { $0 is TranslationMessageAttribute }) as? TranslationMessageAttribute, !attribute.text.isEmpty, attribute.toLang == translateToLanguage {
-                                rawText = attribute.text
-                                messageEntities = attribute.entities
-                                if !isSummarized {
-                                    isTranslating = false
-                                }
+                                inlineTranslation = (attribute.text, "译文 · \(attribute.toLang.uppercased())")
+                                isTranslating = false
                             }
                         }
+                    } else if !incoming, let attribute = item.message.attributes.first(where: { $0 is TranslationMessageAttribute }) as? TranslationMessageAttribute, !attribute.text.isEmpty {
+                        // LingoLink sends the translated text to the other person and keeps the typed
+                        // source text as a local attribute, so both appear together in this bubble.
+                        inlineTranslation = (attribute.text, "原文")
                     }
                 }
                 
@@ -626,6 +628,19 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
                     attributedText = NSAttributedString(string: rawText, font: textFont, textColor: messageTheme.primaryTextColor)
                 } else {
                     attributedText = NSAttributedString(string: " ", font: textFont, textColor: messageTheme.primaryTextColor)
+                }
+
+                if let inlineTranslation {
+                    let combinedText = NSMutableAttributedString(attributedString: attributedText)
+                    combinedText.append(NSAttributedString(string: "\n\n\(inlineTranslation.label)\n", attributes: [
+                        .font: UIFont.systemFont(ofSize: max(11.0, textFont.pointSize - 2.0), weight: .medium),
+                        .foregroundColor: messageTheme.secondaryTextColor
+                    ]))
+                    combinedText.append(NSAttributedString(string: inlineTranslation.text, attributes: [
+                        .font: textFont,
+                        .foregroundColor: messageTheme.primaryTextColor
+                    ]))
+                    attributedText = combinedText
                 }
                 
                 // The custom-emoji attribute is not re-applied here: `stringWithAppliedEntities`

@@ -2480,7 +2480,14 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
                 )
                 
                 var translateToLanguage: (fromLang: String, toLang: String)?
-                if let translationState, (isPremium || autoTranslate)  && translationState.isEnabled {
+                let lingoLinkAutoTranslate: Bool
+                if case let .peer(peerId) = chatLocation {
+                    lingoLinkAutoTranslate = LingoLinkTranslationService.shared.isSignedIn
+                        && LingoLinkTranslationService.shared.isAutoTranslationEnabled(peerKey: lingoLinkPeerKey(peerId))
+                } else {
+                    lingoLinkAutoTranslate = false
+                }
+                if let translationState, (isPremium || autoTranslate || lingoLinkAutoTranslate) && translationState.isEnabled {
                     var languageCode = translationState.toLang ?? chatPresentationData.strings.baseLanguageCode
                     let rawSuffix = "-raw"
                     if languageCode.hasSuffix(rawSuffix) {

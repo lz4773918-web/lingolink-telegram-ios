@@ -16,6 +16,9 @@ public final class LingoLinkTranslationService {
     private var readingLanguage = UserDefaults.standard.string(forKey: "com.lingolink.telegram.reading-language") ?? "zh"
     private let readingLanguagePromise = ValuePromise<String>(UserDefaults.standard.string(forKey: "com.lingolink.telegram.reading-language") ?? "zh", ignoreRepeated: true)
     private var sendingLanguage = UserDefaults.standard.string(forKey: "com.lingolink.telegram.sending-language") ?? "en"
+    private var peerSendingLanguages = UserDefaults.standard.dictionary(forKey: "com.lingolink.telegram.peer-sending-languages") as? [String: String] ?? [:]
+    private var autoTranslatePeerKeys = Set(UserDefaults.standard.stringArray(forKey: "com.lingolink.telegram.auto-translate-peers") ?? [])
+    private let autoTranslatePeerKeysPromise = ValuePromise<Set<String>>(Set(UserDefaults.standard.stringArray(forKey: "com.lingolink.telegram.auto-translate-peers") ?? []), ignoreRepeated: true)
 
     private struct SessionTokens: Codable {
         var accessToken: String
@@ -53,6 +56,30 @@ public final class LingoLinkTranslationService {
     public var preferredTargetLanguage: String { queue.sync { sendingLanguage } }
     public var readingTargetLanguage: String { queue.sync { readingLanguage } }
     public var sendingTargetLanguage: String { queue.sync { sendingLanguage } }
+    public func sendingTargetLanguage(peerKey: String) -> String { queue.sync { peerSendingLanguages[peerKey] ?? sendingLanguage } }
+    public func setSendingTargetLanguage(_ language: String, peerKey: String) {
+        queue.async {
+            self.peerSendingLanguages[peerKey] = language
+            UserDefaults.standard.set(self.peerSendingLanguages, forKey: "com.lingolink.telegram.peer-sending-languages")
+        }
+    }
+    public func isAutoTranslationEnabled(peerKey: String) -> Bool { queue.sync { autoTranslatePeerKeys.contains(peerKey) } }
+    public func autoTranslationEnabledSignal(peerKey: String) -> Signal<Bool, NoError> {
+        return self.autoTranslatePeerKeysPromise.get()
+        |> map { $0.contains(peerKey) }
+        |> distinctUntilChanged
+    }
+    public func setAutoTranslationEnabled(_ enabled: Bool, peerKey: String) {
+        queue.async {
+            if enabled {
+                self.autoTranslatePeerKeys.insert(peerKey)
+            } else {
+                self.autoTranslatePeerKeys.remove(peerKey)
+            }
+            UserDefaults.standard.set(Array(self.autoTranslatePeerKeys), forKey: "com.lingolink.telegram.auto-translate-peers")
+            self.autoTranslatePeerKeysPromise.set(self.autoTranslatePeerKeys)
+        }
+    }
     public func setTargetLanguage(_ language: String) { setSendingLanguage(language) }
     public func setReadingLanguage(_ language: String) { queue.async { self.readingLanguage = language; UserDefaults.standard.set(language, forKey: "com.lingolink.telegram.reading-language"); self.readingLanguagePromise.set(language) } }
     public func setSendingLanguage(_ language: String) { queue.async { self.sendingLanguage = language; UserDefaults.standard.set(language, forKey: "com.lingolink.telegram.sending-language") } }
