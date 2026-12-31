@@ -79,16 +79,6 @@ extension ChatControllerImpl {
                         }
                     }
                     return
-                } else {
-                    let controller = textAlertController(context: context, updatedPresentationData: self.updatedPresentationData, title: "LingoLink 登录", text: "先登录 LingoLink 账号，才能使用 LingoLink 翻译。", actions: [
-                        TextAlertAction(type: .defaultAction, title: "登录", action: { [weak self] in
-                            guard let self else { return }
-                            presentLingoLinkSignIn(context: context, present: { [weak self] controller in self?.push(controller) })
-                        }),
-                        TextAlertAction(type: .genericAction, title: self.presentationData.strings.Common_Cancel, action: {})
-                    ])
-                    self.present(controller, in: .window(.root))
-                    return
                 }
                 var useSystemTranslation = false
                 switch translationConfiguration.manual {
