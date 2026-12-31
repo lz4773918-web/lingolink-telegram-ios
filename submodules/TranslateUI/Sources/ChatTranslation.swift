@@ -1,5 +1,6 @@
 import Foundation
 import NaturalLanguage
+import Postbox
 import SwiftSignalKit
 import TelegramCore
 import AccountContext
@@ -270,7 +271,11 @@ public func translateMessageIds(context: AccountContext, messageIds: [EngineMess
                                 attributes.removeAll(where: { ($0 as? TranslationMessageAttribute)?.toLang == targetLanguage })
                                 attributes.append(TranslationMessageAttribute(text: text, entities: [], toLang: targetLanguage))
                                 transaction.updateMessage(id, update: { current in
-                                    return .update(StoreMessage(id: current.id, customStableId: nil, globallyUniqueId: current.globallyUniqueId, groupingKey: current.groupingKey, threadId: current.threadId, timestamp: current.timestamp, flags: StoreMessageFlags(current.flags), tags: current.tags, globalTags: current.globalTags, localTags: current.localTags, forwardInfo: current.forwardInfo.map(StoreMessageForwardInfo.init), authorId: current.author?.id, text: current.text, attributes: attributes, media: current.media))
+                                    var forwardInfo: StoreMessageForwardInfo?
+                                    if let currentForwardInfo = current.forwardInfo {
+                                        forwardInfo = StoreMessageForwardInfo(authorId: currentForwardInfo.author?.id, sourceId: currentForwardInfo.source?.id, sourceMessageId: currentForwardInfo.sourceMessageId, date: currentForwardInfo.date, authorSignature: currentForwardInfo.authorSignature, psaType: currentForwardInfo.psaType, flags: currentForwardInfo.flags)
+                                    }
+                                    return .update(StoreMessage(id: current.id, customStableId: nil, globallyUniqueId: current.globallyUniqueId, groupingKey: current.groupingKey, threadId: current.threadId, timestamp: current.timestamp, flags: StoreMessageFlags(current.flags), tags: current.tags, globalTags: current.globalTags, localTags: current.localTags, forwardInfo: forwardInfo, authorId: current.author?.id, text: current.text, attributes: attributes, media: current.media))
                                 })
                             }
                         }.start()
