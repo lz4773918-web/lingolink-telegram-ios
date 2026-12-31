@@ -354,16 +354,28 @@ public func chatTranslationState(context: AccountContext, peerId: EnginePeer.Id,
         guard let state else {
             return .single(nil)
         }
-        return combineLatest(sharesPeerChoice, cachedChatTranslationPeerChoice(engine: context.engine, peerId: peerId))
-        |> map { sharesPeerChoice, peerChoice -> ChatTranslationState? in
-            guard sharesPeerChoice else {
-                return state
+        return combineLatest(
+            combineLatest(sharesPeerChoice, cachedChatTranslationPeerChoice(engine: context.engine, peerId: peerId)),
+            combineLatest(LingoLinkTranslationService.shared.signedInSignal, LingoLinkTranslationService.shared.readingLanguageSignal)
+        )
+        |> map { stateAndChoice, lingoLinkState -> ChatTranslationState? in
+            let (sharesPeerChoice, peerChoice) = stateAndChoice
+            let (isSignedIn, readingLanguage) = lingoLinkState
+            let effectiveState: ChatTranslationState
+            if sharesPeerChoice {
+                if let migratedChoice = chatTranslationPeerChoiceToMigrate(locationState: state, peerChoice: peerChoice) {
+                    // Every subscriber of the chat (its bar, its history) may write the same choice; the writes are idempotent.
+                    let _ = updateChatTranslationPeerChoice(engine: context.engine, peerId: peerId, choice: migratedChoice).start()
+                }
+                effectiveState = effectiveChatTranslationState(state, peerChoice: peerChoice)
+            } else {
+                effectiveState = state
             }
-            if let migratedChoice = chatTranslationPeerChoiceToMigrate(locationState: state, peerChoice: peerChoice) {
-                // Every subscriber of the chat (its bar, its history) may write the same choice; the writes are idempotent.
-                let _ = updateChatTranslationPeerChoice(engine: context.engine, peerId: peerId, choice: migratedChoice).start()
+            if isSignedIn {
+                return effectiveState.withToLang(readingLanguage).withIsEnabled(true)
+            } else {
+                return effectiveState
             }
-            return effectiveChatTranslationState(state, peerChoice: peerChoice)
         }
     }
     |> distinctUntilChanged
@@ -397,16 +409,23 @@ private func chatTranslationLocationState(context: AccountContext, peerId: Engin
         })
 
         return combineLatest(
-            translationSettings,
-            context.engine.data.subscribe(TelegramEngine.EngineData.Item.Peer.AutoTranslateEnabled(id: peerId))
+            combineLatest(
+                translationSettings,
+                context.engine.data.subscribe(TelegramEngine.EngineData.Item.Peer.AutoTranslateEnabled(id: peerId))
+            ),
+            combineLatest(LingoLinkTranslationService.shared.signedInSignal, LingoLinkTranslationService.shared.readingLanguageSignal)
         )
-        |> mapToSignal { settings, autoTranslateEnabled in
-            if !settings.translateChats && !autoTranslateEnabled && !LingoLinkTranslationService.shared.isSignedIn {
+        |> mapToSignal { state, lingoLinkState in
+            let (settings, autoTranslateEnabled) = state
+            let (isSignedIn, readingLanguage) = lingoLinkState
+            if !settings.translateChats && !autoTranslateEnabled && !isSignedIn {
                 return .single(nil)
             }
             
             var dontTranslateLanguages = Set<String>()
-            if let ignoredLanguages = settings.ignoredLanguages {
+            if isSignedIn {
+                dontTranslateLanguages.insert(normalizeTranslationLanguage(readingLanguage))
+            } else if let ignoredLanguages = settings.ignoredLanguages {
                 dontTranslateLanguages = Set(ignoredLanguages)
             } else {
                 dontTranslateLanguages.insert(baseLang)
@@ -420,7 +439,7 @@ private func chatTranslationLocationState(context: AccountContext, peerId: Engin
                 let currentTime = Int32(CFAbsoluteTimeGetCurrent() + kCFAbsoluteTimeIntervalSince1970)
                 if let cached, let timestamp = cached.timestamp, cached.baseLang == baseLang && currentTime - timestamp < 60 * 60 {
                     if !dontTranslateLanguages.contains(cached.fromLang) {
-                        return .single(cached)
+                        return .single(cached.withToLang(isSignedIn ? readingLanguage : cached.toLang).withIsEnabled(cached.isEnabled || isSignedIn))
                     } else {
                         return .single(nil)
                     }
@@ -514,7 +533,9 @@ private func chatTranslationLocationState(context: AccountContext, peerId: Engin
                             }
                             
                             let isEnabled: Bool
-                            if let currentIsEnabled = cached?.isEnabled {
+                            if isSignedIn {
+                                isEnabled = true
+                            } else if let currentIsEnabled = cached?.isEnabled {
                                 isEnabled = currentIsEnabled
                             } else if autoTranslateEnabled {
                                 isEnabled = true
@@ -526,7 +547,7 @@ private func chatTranslationLocationState(context: AccountContext, peerId: Engin
                                 baseLang: baseLang,
                                 fromLang: fromLang,
                                 timestamp: currentTime,
-                                toLang: cached?.toLang,
+                                toLang: isSignedIn ? readingLanguage : cached?.toLang,
                                 isEnabled: isEnabled
                             )
                             let _ = updateChatTranslationState(engine: context.engine, peerId: peerId, threadId: threadId, state: state).start()

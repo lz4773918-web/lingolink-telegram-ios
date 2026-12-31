@@ -1,5 +1,6 @@
 import Foundation
 import Security
+import SwiftSignalKit
 
 /// LingoLink Gateway client shared by Telegram's automatic and manual translation flows.
 /// Credentials are scoped to this app and stored in the iOS Keychain.
@@ -11,7 +12,9 @@ public final class LingoLinkTranslationService {
     private let session: URLSession
     private let keychainService = "com.lingolink.telegram.gateway"
     private var currentSession: SessionTokens?
+    private let signedInPromise = ValuePromise<Bool>(false, ignoreRepeated: true)
     private var readingLanguage = UserDefaults.standard.string(forKey: "com.lingolink.telegram.reading-language") ?? "zh"
+    private let readingLanguagePromise = ValuePromise<String>(UserDefaults.standard.string(forKey: "com.lingolink.telegram.reading-language") ?? "zh", ignoreRepeated: true)
     private var sendingLanguage = UserDefaults.standard.string(forKey: "com.lingolink.telegram.sending-language") ?? "en"
 
     private struct SessionTokens: Codable {
@@ -41,14 +44,17 @@ public final class LingoLinkTranslationService {
         configuration.waitsForConnectivity = true
         self.session = URLSession(configuration: configuration)
         self.currentSession = try? readTokens()
+        self.signedInPromise.set(self.currentSession != nil)
     }
 
     public var isSignedIn: Bool { queue.sync { currentSession != nil } }
+    public var signedInSignal: Signal<Bool, NoError> { self.signedInPromise.get() }
+    public var readingLanguageSignal: Signal<String, NoError> { self.readingLanguagePromise.get() }
     public var preferredTargetLanguage: String { queue.sync { sendingLanguage } }
     public var readingTargetLanguage: String { queue.sync { readingLanguage } }
     public var sendingTargetLanguage: String { queue.sync { sendingLanguage } }
     public func setTargetLanguage(_ language: String) { setSendingLanguage(language) }
-    public func setReadingLanguage(_ language: String) { queue.async { self.readingLanguage = language; UserDefaults.standard.set(language, forKey: "com.lingolink.telegram.reading-language") } }
+    public func setReadingLanguage(_ language: String) { queue.async { self.readingLanguage = language; UserDefaults.standard.set(language, forKey: "com.lingolink.telegram.reading-language"); self.readingLanguagePromise.set(language) } }
     public func setSendingLanguage(_ language: String) { queue.async { self.sendingLanguage = language; UserDefaults.standard.set(language, forKey: "com.lingolink.telegram.sending-language") } }
 
     public func login(email: String, password: String, completion: @escaping (Result<Void, Error>) -> Void) {
@@ -62,6 +68,7 @@ public final class LingoLinkTranslationService {
                 let decoded = try decoder.decode(SessionTokens.self, from: response)
                 try self.writeTokens(decoded)
                 self.currentSession = decoded
+                self.signedInPromise.set(true)
                 DispatchQueue.main.async { completion(.success(())) }
             } catch { DispatchQueue.main.async { completion(.failure(error)) } }
         }
@@ -75,6 +82,7 @@ public final class LingoLinkTranslationService {
                 let response = try self.perform(path: "/v1/auth/register", body: data, token: nil)
                 if let tokens = try? JSONDecoder().decode(SessionTokens.self, from: response) {
                     try self.writeTokens(tokens); self.currentSession = tokens
+                    self.signedInPromise.set(true)
                 }
                 DispatchQueue.main.async { completion(.success(())) }
             } catch { DispatchQueue.main.async { completion(.failure(error)) } }
@@ -82,7 +90,7 @@ public final class LingoLinkTranslationService {
     }
 
     public func logout() {
-        queue.async { self.currentSession = nil; try? self.deleteTokens() }
+        queue.async { self.currentSession = nil; self.signedInPromise.set(false); try? self.deleteTokens() }
     }
 
     public func translate(texts: [String], fromLang: String?, toLang: String, completion: @escaping (Result<[String], Error>) -> Void) {

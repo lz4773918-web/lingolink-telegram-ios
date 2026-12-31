@@ -2554,7 +2554,21 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
             }
             if LingoLinkTranslationService.shared.isSignedIn, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 LingoLinkTranslationService.shared.translate(texts: [text], fromLang: nil, toLang: LingoLinkTranslationService.shared.preferredTargetLanguage) { [weak self] result in
-                    guard let self, case let .success(translations) = result, let translated = translations.first else { return }
+                    guard let self else { return }
+                    guard case let .success(translations) = result, let translated = translations.first else {
+                        let message: String
+                        if case let .failure(error) = result {
+                            message = "LingoLink 翻译失败：\(error.localizedDescription)\n\n可以发送原文。"
+                        } else {
+                            message = "LingoLink 没有返回译文。\n\n可以发送原文。"
+                        }
+                        let alert = textAlertController(context: self.context, updatedPresentationData: self.updatedPresentationData, title: "发送翻译失败", text: message, actions: [
+                            TextAlertAction(type: .defaultAction, title: "发送原文", action: { [weak self] in self?.sendLingoLinkText(text, sourceMessageId: sourceMessageId) }),
+                            TextAlertAction(type: .genericAction, title: self.presentationData.strings.Common_Cancel, action: {})
+                        ])
+                        self.present(alert, in: .window(.root))
+                        return
+                    }
                     let alert = textAlertController(context: self.context, updatedPresentationData: self.updatedPresentationData, title: "发送翻译", text: "原文：\n\(text)\n\n译文：\n\(translated)", actions: [
                         TextAlertAction(type: .defaultAction, title: "发送译文", action: { [weak self] in self?.sendLingoLinkText(translated, sourceMessageId: sourceMessageId) }),
                         TextAlertAction(type: .genericAction, title: "发送原文", action: { [weak self] in self?.sendLingoLinkText(text, sourceMessageId: sourceMessageId) }),
