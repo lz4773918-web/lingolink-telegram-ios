@@ -637,8 +637,8 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
                         .foregroundColor: messageTheme.secondaryTextColor
                     ]))
                     combinedText.append(NSAttributedString(string: inlineTranslation.text, attributes: [
-                        .font: textFont,
-                        .foregroundColor: messageTheme.primaryTextColor
+                        .font: UIFont.systemFont(ofSize: max(12.0, textFont.pointSize - 1.0)),
+                        .foregroundColor: messageTheme.secondaryTextColor
                     ]))
                     attributedText = combinedText
                 }

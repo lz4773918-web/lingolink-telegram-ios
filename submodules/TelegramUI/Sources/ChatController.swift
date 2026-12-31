@@ -8717,11 +8717,10 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
         let accountStatus = LingoLinkTranslationService.shared.isSignedIn ? "收到翻译成：\(LingoLinkTranslationService.shared.readingTargetLanguage.uppercased()) · 本聊天发送成：\(peerSendingLanguage.uppercased())" : "登录或注册 LingoLink 后即可翻译。"
         let alert = UIAlertController(title: "LingoLink", message: "\(peerStatus)\n\(accountStatus)", preferredStyle: .actionSheet)
         if let currentPeerKey {
-            alert.addAction(UIAlertAction(title: peerTranslationEnabled ? "关闭此聊天的双向自动翻译" : "开启此聊天的双向自动翻译", style: .default, handler: { _ in
-                LingoLinkTranslationService.shared.setAutoTranslationEnabled(!peerTranslationEnabled, peerKey: currentPeerKey)
-            }))
-            alert.addAction(UIAlertAction(title: "设置此聊天发送语言（\(peerSendingLanguage.uppercased())）", style: .default, handler: { [weak self] _ in
-                self?.presentLingoLinkSendingLanguagePicker(peerKey: currentPeerKey)
+            let peerTitle = self.presentationInterfaceState.renderedPeer?.peer?.displayTitle(strings: self.presentationData.strings, displayOrder: self.presentationData.nameDisplayOrder) ?? "当前聊天"
+            alert.addAction(UIAlertAction(title: "当前聊天翻译设置", style: .default, handler: { [weak self] _ in
+                guard let self else { return }
+                presentLingoLinkChatSettings(context: self.context, peerKey: currentPeerKey, peerTitle: peerTitle, present: { [weak self] controller in self?.push(controller) })
             }))
         }
         alert.addAction(UIAlertAction(title: "账号与翻译设置", style: .default, handler: { [weak self] _ in
@@ -8743,27 +8742,6 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
         }
         self.present(alert, animated: true)
         self.moreBarButton.play()
-    }
-
-    private func presentLingoLinkSendingLanguagePicker(peerKey: String) {
-        let languages = [("English", "en"), ("简体中文", "zh"), ("日本語", "ja"), ("한국어", "ko"), ("Français", "fr"), ("Deutsch", "de"), ("Español", "es"), ("Русский", "ru")]
-        let current = LingoLinkTranslationService.shared.sendingTargetLanguage(peerKey: peerKey).uppercased()
-        let picker = UIAlertController(title: "发送翻译语言", message: "只影响当前联系人；其他聊天可单独设置。", preferredStyle: .actionSheet)
-        for (name, code) in languages {
-            picker.addAction(UIAlertAction(title: code.uppercased() == current ? "✓ \(name)" : name, style: .default, handler: { _ in
-                LingoLinkTranslationService.shared.setSendingTargetLanguage(code, peerKey: peerKey)
-            }))
-        }
-        picker.addAction(UIAlertAction(title: self.presentationData.strings.Common_Cancel, style: .cancel))
-        if let popover = picker.popoverPresentationController {
-            if let buttonItem = self.moreInfoNavigationButton?.buttonItem {
-                popover.barButtonItem = buttonItem
-            } else {
-                popover.sourceView = self.view
-                popover.sourceRect = CGRect(x: self.view.bounds.midX, y: self.view.bounds.midY, width: 1.0, height: 1.0)
-            }
-        }
-        self.present(picker, animated: true)
     }
     
     public func beginClearHistory(type: InteractiveHistoryClearingType) {
