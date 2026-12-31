@@ -8696,7 +8696,14 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
             guard let self else { return }
             self.moreBarButton.contextAction?(self.moreBarButton.containerNode, nil)
         }))
-        if let popover = alert.popoverPresentationController { popover.barButtonItem = self.moreInfoNavigationButton?.buttonItem }
+        if let popover = alert.popoverPresentationController {
+            if let buttonItem = self.moreInfoNavigationButton?.buttonItem {
+                popover.barButtonItem = buttonItem
+            } else {
+                popover.sourceView = self.view
+                popover.sourceRect = CGRect(x: self.view.bounds.midX, y: self.view.bounds.midY, width: 1.0, height: 1.0)
+            }
+        }
         self.present(alert, animated: true)
         self.moreBarButton.play()
     }
