@@ -687,9 +687,23 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
             networkEngineFactory: RustNetworkEngineFactory()
         )
         
-        guard let appGroupUrl = maybeAppGroupUrl else {
-            self.mainWindow?.presentNative(UIAlertController(title: nil, message: "Error 2", preferredStyle: .alert))
-            return true
+        // Free Apple ID provisioning profiles cannot grant the App Groups entitlement.
+        // Keep the main app usable in that case by storing its data in its private
+        // Application Support directory. Extensions still require the App Group, but
+        // the main app must not abort startup just because that optional container is absent.
+        let hasAppGroupContainer = maybeAppGroupUrl != nil
+        let appGroupUrl: URL
+        if let maybeAppGroupUrl {
+            appGroupUrl = maybeAppGroupUrl
+        } else {
+            appGroupUrl = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+                .appendingPathComponent("LingoLinkTelegram", isDirectory: true)
+            do {
+                try FileManager.default.createDirectory(at: appGroupUrl, withIntermediateDirectories: true)
+            } catch {
+                Logger.shared.log("App", "Unable to create private application data directory: \(error)")
+                return true
+            }
         }
         
         var isDebugConfiguration = false
@@ -717,7 +731,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
         } else {
             rootPath = rootPathForBasePath(appGroupUrl.path)
         }
-        if !isUITest {
+        if !isUITest && hasAppGroupContainer {
             performAppGroupUpgrades(appGroupPath: appGroupUrl.path, rootPath: rootPath)
         }
         
