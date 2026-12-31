@@ -59,6 +59,17 @@ workflows:
             --configurationPath="$CM_BUILD_DIR/.codemagic-build-config.json" \
             --codesigningInformationPath=build-system/fake-codesigning \
             --destination="$CM_BUILD_DIR/build-input/verification-codesigning/profiles"
+      - name: Import signing certificate
+        script: |
+          set -euo pipefail
+          python3 build-system/Make/ImportCertificates.py \
+            --path "$CM_BUILD_DIR/build-input/verification-codesigning/certs"
+          identity_output="$(security find-identity -v -p codesigning temp.keychain)"
+          printf '%s\n' "$identity_output"
+          if ! printf '%s\n' "$identity_output" | grep -Eq '[1-9][0-9]* valid identities found'; then
+            echo "No usable codesigning identity was imported; stopping before the long Bazel build."
+            exit 1
+          fi
       - name: Build iPhone device IPA for sideloading
         script: |
           set -uo pipefail
