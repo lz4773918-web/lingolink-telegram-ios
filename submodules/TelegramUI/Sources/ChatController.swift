@@ -4711,7 +4711,7 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
                     self.currentSpeechHolder = speechHolder
                 }
             case .translate:
-                self.openTranslateScreen(inputText: .plain(text: text.string, entities: entities ?? []), canCopy: canCopy)
+                self.openTranslateScreen(context: self.context, inputText: .plain(text: text.string, entities: entities ?? []), canCopy: canCopy)
             case let .quote(range):
                 let completion: (ContainedViewLayoutTransition?) -> Void = { [weak self] transition in
                     guard let self else {
@@ -5949,7 +5949,10 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
             self.richTextCheckboxDebounceTimers[messageId] = timer
             timer.start()
         }, translateRichMessage: { [weak self] messageId, instantPage, canCopy in
-            self?.openTranslateScreen(inputText: .rich(instantPage: instantPage), canCopy: canCopy, richMessageId: messageId)
+            guard let self else {
+                return
+            }
+            self.openTranslateScreen(context: self.context, inputText: .rich(instantPage: instantPage), canCopy: canCopy, richMessageId: messageId)
         }, openStarsPurchase: { [weak self] amount in
             self?.interfaceInteraction?.openStarsPurchase(amount)
         }, openRankInfo: { [weak self] peer, role, rank in

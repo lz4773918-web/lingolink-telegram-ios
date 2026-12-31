@@ -17,7 +17,7 @@ extension ChatControllerImpl {
     /// .system`) only takes a string, so a rich message reaches it as its page's text. Given the rich message's id
     /// (`richMessageId`), the sheet translates a cloud message by id, and a partial page (a long message arrives as its
     /// opening part until Show more) is completed first, as Show more does, so the sheet shows the whole message.
-    func openTranslateScreen(inputText: ComposedRichMessage, canCopy: Bool, richMessageId: EngineMessage.Id? = nil) {
+    func openTranslateScreen(context: AccountContext, inputText: ComposedRichMessage, canCopy: Bool, richMessageId: EngineMessage.Id? = nil) {
         self.chatDisplayNode.dismissInput()
         
         let f: () -> Void = { [weak self] in
@@ -25,8 +25,6 @@ extension ChatControllerImpl {
                 guard let self else {
                     return
                 }
-                let context = self.context
-                
                 var inputText = inputText
                 if case let .rich(instantPage) = inputText, !instantPage.isComplete, let richMessageId {
                     // Nothing shows while this runs, so it is bounded: past it the sheet opens with the partial page,
