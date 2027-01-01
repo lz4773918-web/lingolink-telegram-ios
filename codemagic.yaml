@@ -59,6 +59,7 @@ workflows:
           check_swift submodules/AccountContext/Sources/{ChatController,LingoLinkMessageTranslation}.swift
           check_swift submodules/PasscodeCore/Sources/Passcode.swift
           check_swift submodules/TranslateUI/Sources/*.swift
+          xcrun --sdk iphoneos swiftc -typecheck -warnings-as-errors -sdk "$sdk" -target arm64-apple-ios15.0 submodules/TranslateUI/Sources/LingoLinkRegistration.swift
           # -parse misses Swift's ImplicitStrongCapture diagnostic. Type-check
           # the real history queue before Bazel builds the Telegram dependency graph.
           check_dir="$(mktemp -d)"

@@ -119,15 +119,15 @@ public final class LingoLinkTranslationService {
         }
     }
 
-    public func authenticate(email: String, password: String, register: Bool, completion: @escaping (Result<Void, Error>) -> Void) {
+    public func authenticate(email: String, password: String, register: Bool, formStartedAt: Date, completion: @escaping (Result<Void, Error>) -> Void) {
         guard !self.authenticating, !self.isSignedIn else {
             completion(.failure(self.makeError(code: "AUTH_BUSY", message: "账号正在登录或已登录")))
             return
         }
         self.authenticating = true
-        let payload = ["email": email, "password": password, "install_id": Self.installId(), "device_name": "Telegram iOS", "platform": "ios", "app_version": "LingoLink"]
+        let payload: [String: Any] = ["email": email, "password": password, "install_id": Self.installId(), "device_name": "Telegram iOS", "platform": "ios", "app_version": "LingoLink", "form_started_at": Int64(formStartedAt.timeIntervalSince1970 * 1000)]
         let profile = SHA256.hash(data: Data((Self.installId() + "|" + email.lowercased()).utf8)).map { String(format: "%02x", $0) }.joined()
-        self.perform(path: register ? "/v1/auth/register" : "/v1/auth/login", payload: payload, token: nil) { result in
+        let finish: (Result<Data, Error>) -> Void = { result in
             self.authenticating = false
             do {
                 let data = try result.get()
@@ -136,11 +136,39 @@ public final class LingoLinkTranslationService {
                     self.generation = UUID()
                     self.currentSession = tokens
                     self.loadSettings(profile: profile)
-                } else if !register {
+                } else if register {
+                    struct RegistrationReply: Decodable { let ok: Bool }
+                    guard (try? JSONDecoder().decode(RegistrationReply.self, from: data))?.ok == true else {
+                        throw self.makeError(code: "REGISTER_RESPONSE", message: "无法确认注册结果，请检查邮箱后再登录")
+                    }
+                } else {
                     throw self.makeError(code: "LOGIN_RESPONSE", message: "登录信息不完整，请重新登录")
                 }
                 completion(.success(()))
             } catch { completion(.failure(error)) }
+        }
+        guard register else {
+            self.perform(path: "/v1/auth/login", payload: payload, token: nil, completion: finish)
+            return
+        }
+        let generation = self.generation
+        self.perform(path: "/v1/auth/challenge", payload: ["purpose": "register"], token: nil) { response in
+            DispatchQueue.global(qos: .userInitiated).async {
+                let proof = Result { try JSONDecoder().decode(LingoLinkRegistration.self, from: response.get()).fields() }
+                DispatchQueue.main.async {
+                    guard self.generation == generation else {
+                        finish(.failure(URLError(.cancelled)))
+                        return
+                    }
+                    do {
+                        var body = payload
+                        for (key, value) in try proof.get() { body[key] = value }
+                        self.perform(path: "/v1/auth/register", payload: body, token: nil, completion: finish)
+                    } catch {
+                        finish(.failure(error))
+                    }
+                }
+            }
         }
     }
 

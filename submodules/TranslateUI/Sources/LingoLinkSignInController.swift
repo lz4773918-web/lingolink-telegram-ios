@@ -37,6 +37,7 @@ private final class LingoLinkSettingsController: ViewController, UITextFieldDele
     private let register = UIButton(type: .system)
     private var observing: Disposable?
     private var busy = false
+    private var formStartedAt = Date()
     private var theme: PresentationThemeList { self.context.sharedContext.currentPresentationData.with { $0 }.theme.list }
 
     init(context: AccountContext, peerKey: String? = nil, peerTitle: String = "") {
@@ -209,6 +210,7 @@ private final class LingoLinkSettingsController: ViewController, UITextFieldDele
         } else if let preferences {
             self.section("账号", rows: [self.row("LingoLink", value: "已登录"), self.row("已开启的聊天", value: "\(preferences.enabled.count) 个")], footer: "打开聊天，点右上角的翻译图标，单独开启或关闭双向翻译。")
         } else {
+            self.formStartedAt = Date()
             self.section("LingoLink 账号", rows: [self.inset(self.email), self.inset(self.password)])
             self.sections.addArrangedSubview(self.status)
             self.sections.addArrangedSubview(self.login)
@@ -352,7 +354,7 @@ private final class LingoLinkSettingsController: ViewController, UITextFieldDele
         self.setBusy(true)
         self.status.textColor = self.theme.freeTextColor
         self.status.text = registering ? "正在创建账号…" : "正在登录…"
-        self.client.authenticate(email: email, password: password, register: registering) { [weak self] result in
+        self.client.authenticate(email: email, password: password, register: registering, formStartedAt: self.formStartedAt) { [weak self] result in
             guard let self else { return }
             self.setBusy(false)
             switch result {
