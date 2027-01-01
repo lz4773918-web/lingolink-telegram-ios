@@ -1,24 +1,89 @@
 import Foundation
 import Security
+import CryptoKit
 import SwiftSignalKit
+import AccountContext
+import TelegramCore
 
-/// LingoLink Gateway client shared by Telegram's automatic and manual translation flows.
-/// Credentials are scoped to this app and stored in the iOS Keychain.
+public func lingoLinkPeerKey(_ id: EnginePeer.Id) -> String {
+    return "\(id.namespace._internalGetInt32Value()):\(id.id._internalGetInt64Value())"
+}
+
+public func lingoLinkSupportsPeer(context: AccountContext, id: EnginePeer.Id) -> Bool {
+    return id != context.account.peerId && id.namespace != Namespaces.Peer.SecretChat && id.id._internalGetInt64Value() != 777000
+}
+
+public func lingoLinkSupportsSubject(_ subject: ChatControllerSubject?) -> Bool {
+    switch subject {
+    case nil, .message?, .scheduledMessages?:
+        return true
+    default:
+        return false
+    }
+}
+
+public struct LingoLinkPreferences: Codable, Equatable {
+    public var reading = "zh"
+    public var sending = "en"
+    public var enabled = Set<String>()
+    public var readingOverrides: [String: String] = [:]
+    public var sendingOverrides: [String: String] = [:]
+
+    public func readingLanguage(_ peer: String) -> String { self.readingOverrides[peer] ?? self.reading }
+    public func sendingLanguage(_ peer: String) -> String { self.sendingOverrides[peer] ?? self.sending }
+}
+
+/// One client per Telegram account. Only authenticated profiles own chat choices.
+/// UI state and request completions are serialized on main, never waiting for the network.
 public final class LingoLinkTranslationService {
-    public static let shared = LingoLinkTranslationService()
-    public static let gatewayURL = URL(string: "https://lingolink-gateway.zhongdongahe.workers.dev")!
+    private static let clients = Atomic<[Int64: LingoLinkTranslationService]>(value: [:])
 
-    private let queue = DispatchQueue(label: "LingoLinkTranslationService", qos: .userInitiated)
+    public static func forAccount(_ context: AccountContext) -> LingoLinkTranslationService {
+        let id = context.account.id.int64
+        return clients.modify { clients in
+            if clients[id] != nil { return clients }
+            var updated = clients
+            updated[id] = LingoLinkTranslationService(accountId: id)
+            return updated
+        }[id]!
+    }
+
+    private static let gatewayURL = URL(string: "https://lingolink-gateway.zhongdongahe.workers.dev")!
+    private let keychainService: String
     private let session: URLSession
-    private let keychainService = "com.lingolink.telegram.gateway"
+    private var authenticating = false
     private var currentSession: SessionTokens?
-    private let signedInPromise = ValuePromise<Bool>(false, ignoreRepeated: true)
-    private var readingLanguage = UserDefaults.standard.string(forKey: "com.lingolink.telegram.reading-language") ?? "zh"
-    private let readingLanguagePromise = ValuePromise<String>(UserDefaults.standard.string(forKey: "com.lingolink.telegram.reading-language") ?? "zh", ignoreRepeated: true)
-    private var sendingLanguage = UserDefaults.standard.string(forKey: "com.lingolink.telegram.sending-language") ?? "en"
-    private var peerSendingLanguages = UserDefaults.standard.dictionary(forKey: "com.lingolink.telegram.peer-sending-languages") as? [String: String] ?? [:]
-    private var autoTranslatePeerKeys = Set(UserDefaults.standard.stringArray(forKey: "com.lingolink.telegram.auto-translate-peers") ?? [])
-    private let autoTranslatePeerKeysPromise = ValuePromise<Set<String>>(Set(UserDefaults.standard.stringArray(forKey: "com.lingolink.telegram.auto-translate-peers") ?? []), ignoreRepeated: true)
+    private var profile: String?
+    private var generation = UUID()
+    private var waitingForRefresh: [(Result<String, Error>) -> Void] = []
+    private var tasks: [UUID: URLSessionDataTask] = [:]
+    private let preferencesPromise = ValuePromise<LingoLinkPreferences?>(nil, ignoreRepeated: true)
+    public var settingsSignal: Signal<LingoLinkPreferences?, NoError> { self.preferencesPromise.get() }
+    // Menu construction can read preferences off the main queue.
+    private let snapshot = Atomic<LingoLinkPreferences?>(value: nil)
+    public private(set) var settings: LingoLinkPreferences? {
+        get { self.snapshot.with { $0 } }
+        set {
+            _ = self.snapshot.swap(newValue)
+            self.preferencesPromise.set(newValue)
+        }
+    }
+    public var isSignedIn: Bool { self.settings != nil }
+    public var sessionId: UUID { self.generation }
+
+    public func updateSettings(_ change: (inout LingoLinkPreferences) -> Void) {
+        guard var value = self.settings, let profile = self.profile else { return }
+        change(&value)
+        guard let data = try? JSONEncoder().encode(value) else { return }
+        UserDefaults.standard.set(data, forKey: self.keychainService + "." + profile)
+        self.settings = value
+    }
+
+    private func loadSettings(profile: String) {
+        self.profile = profile
+        let data = UserDefaults.standard.data(forKey: self.keychainService + "." + profile)
+        self.settings = data.flatMap { try? JSONDecoder().decode(LingoLinkPreferences.self, from: $0) } ?? LingoLinkPreferences()
+    }
 
     private struct SessionTokens: Codable {
         var accessToken: String
@@ -41,134 +106,150 @@ public final class LingoLinkTranslationService {
     private struct TranslationReply: Decodable { let ok: Bool; let translations: [Item]?; let code: String?; let message: String?; struct Item: Decodable { let text: String } }
     private struct FailureReply: Decodable { let code: String?; let message: String? }
 
-    private init() {
+    private init(accountId: Int64) {
+        self.keychainService = "com.lingolink.telegram.gateway.\(accountId)"
         let configuration = URLSessionConfiguration.ephemeral
-        configuration.timeoutIntervalForRequest = 30
-        configuration.waitsForConnectivity = true
+        configuration.timeoutIntervalForRequest = 25
+        configuration.timeoutIntervalForResource = 35
+        configuration.waitsForConnectivity = false
         self.session = URLSession(configuration: configuration)
-        self.currentSession = try? readTokens()
-        self.signedInPromise.set(self.currentSession != nil)
-    }
-
-    public var isSignedIn: Bool { queue.sync { currentSession != nil } }
-    public var signedInSignal: Signal<Bool, NoError> { self.signedInPromise.get() }
-    public var readingLanguageSignal: Signal<String, NoError> { self.readingLanguagePromise.get() }
-    public var preferredTargetLanguage: String { queue.sync { sendingLanguage } }
-    public var readingTargetLanguage: String { queue.sync { readingLanguage } }
-    public var sendingTargetLanguage: String { queue.sync { sendingLanguage } }
-    public func sendingTargetLanguage(peerKey: String) -> String { queue.sync { peerSendingLanguages[peerKey] ?? sendingLanguage } }
-    public func setSendingTargetLanguage(_ language: String, peerKey: String) {
-        queue.async {
-            self.peerSendingLanguages[peerKey] = language
-            UserDefaults.standard.set(self.peerSendingLanguages, forKey: "com.lingolink.telegram.peer-sending-languages")
+        if let stored = try? self.readTokens() {
+            self.currentSession = stored.tokens
+            self.loadSettings(profile: stored.profile)
         }
     }
-    public func isAutoTranslationEnabled(peerKey: String) -> Bool { queue.sync { autoTranslatePeerKeys.contains(peerKey) } }
-    public func autoTranslationEnabledSignal(peerKey: String) -> Signal<Bool, NoError> {
-        return self.autoTranslatePeerKeysPromise.get()
-        |> map { $0.contains(peerKey) }
-        |> distinctUntilChanged
+
+    public func authenticate(email: String, password: String, register: Bool, completion: @escaping (Result<Void, Error>) -> Void) {
+        guard !self.authenticating, !self.isSignedIn else {
+            completion(.failure(self.makeError(code: "AUTH_BUSY", message: "账号正在登录或已登录")))
+            return
+        }
+        self.authenticating = true
+        let payload = ["email": email, "password": password, "install_id": Self.installId(), "device_name": "Telegram iOS", "platform": "ios", "app_version": "LingoLink"]
+        let profile = SHA256.hash(data: Data((Self.installId() + "|" + email.lowercased()).utf8)).map { String(format: "%02x", $0) }.joined()
+        self.perform(path: register ? "/v1/auth/register" : "/v1/auth/login", payload: payload, token: nil) { result in
+            self.authenticating = false
+            do {
+                let data = try result.get()
+                if let tokens = try? JSONDecoder().decode(SessionTokens.self, from: data) {
+                    try self.writeTokens(tokens, profile: profile)
+                    self.generation = UUID()
+                    self.currentSession = tokens
+                    self.loadSettings(profile: profile)
+                } else if !register {
+                    throw self.makeError(code: "LOGIN_RESPONSE", message: "登录信息不完整，请重新登录")
+                }
+                completion(.success(()))
+            } catch { completion(.failure(error)) }
+        }
     }
-    public func setAutoTranslationEnabled(_ enabled: Bool, peerKey: String) {
-        queue.async {
-            if enabled {
-                self.autoTranslatePeerKeys.insert(peerKey)
-            } else {
-                self.autoTranslatePeerKeys.remove(peerKey)
+
+    public func logout() throws {
+        try self.deleteTokens()
+        self.generation = UUID()
+        self.currentSession = nil
+        self.profile = nil
+        for task in self.tasks.values { task.cancel() }
+        self.tasks.removeAll()
+        self.settings = nil
+        self.finishRefresh(.failure(URLError(.cancelled)))
+    }
+
+    private func finishRefresh(_ result: Result<String, Error>) {
+        let completions = self.waitingForRefresh
+        self.waitingForRefresh.removeAll()
+        for completion in completions { completion(result) }
+    }
+
+    private func accessToken(completion: @escaping (Result<String, Error>) -> Void) {
+        guard let tokens = self.currentSession, let profile = self.profile else {
+            completion(.failure(self.makeError(code: "LOGIN_REQUIRED", message: "请先登录 LingoLink 账号")))
+            return
+        }
+        if tokens.expiresAt.timeIntervalSinceNow > 45 {
+            completion(.success(tokens.accessToken))
+            return
+        }
+        self.waitingForRefresh.append(completion)
+        guard self.waitingForRefresh.count == 1 else { return }
+        let generation = self.generation
+        self.perform(path: "/v1/auth/refresh", payload: ["refresh_token": tokens.refreshToken], token: nil) { result in
+            guard generation == self.generation else { return }
+            do {
+                let renewed = try JSONDecoder().decode(SessionTokens.self, from: result.get())
+                try self.writeTokens(renewed, profile: profile)
+                self.currentSession = renewed
+                self.finishRefresh(.success(renewed.accessToken))
+            } catch { self.finishRefresh(.failure(error)) }
+        }
+    }
+
+    public func translate(texts: [String], toLang: String, allowed: @escaping () -> Bool, completion: @escaping (Result<[String], Error>) -> Void) {
+        let generation = self.generation
+        self.accessToken { tokenResult in
+            guard generation == self.generation, allowed() else {
+                completion(.failure(URLError(.cancelled)))
+                return
             }
-            UserDefaults.standard.set(Array(self.autoTranslatePeerKeys), forKey: "com.lingolink.telegram.auto-translate-peers")
-            self.autoTranslatePeerKeysPromise.set(self.autoTranslatePeerKeys)
-        }
-    }
-    public func setTargetLanguage(_ language: String) { setSendingLanguage(language) }
-    public func setReadingLanguage(_ language: String) { queue.async { self.readingLanguage = language; UserDefaults.standard.set(language, forKey: "com.lingolink.telegram.reading-language"); self.readingLanguagePromise.set(language) } }
-    public func setSendingLanguage(_ language: String) { queue.async { self.sendingLanguage = language; UserDefaults.standard.set(language, forKey: "com.lingolink.telegram.sending-language") } }
-
-    public func login(email: String, password: String, completion: @escaping (Result<Void, Error>) -> Void) {
-        queue.async {
-            let installId = Self.installId()
-            let payload: [String: Any] = ["email": email, "password": password, "install_id": installId, "device_name": "Telegram iOS", "platform": "ios", "app_version": "LingoLink"]
-            do {
-                let data = try JSONSerialization.data(withJSONObject: payload)
-                let response = try self.perform(path: "/v1/auth/login", body: data, token: nil)
-                let decoder = JSONDecoder()
-                let decoded = try decoder.decode(SessionTokens.self, from: response)
-                try self.writeTokens(decoded)
-                self.currentSession = decoded
-                self.signedInPromise.set(true)
-                DispatchQueue.main.async { completion(.success(())) }
-            } catch { DispatchQueue.main.async { completion(.failure(error)) } }
-        }
-    }
-
-    public func register(email: String, password: String, completion: @escaping (Result<Void, Error>) -> Void) {
-        queue.async {
-            do {
-                let payload: [String: Any] = ["email": email, "password": password, "install_id": Self.installId(), "device_name": "Telegram iOS", "platform": "ios", "app_version": "LingoLink"]
-                let data = try JSONSerialization.data(withJSONObject: payload)
-                let response = try self.perform(path: "/v1/auth/register", body: data, token: nil)
-                if let tokens = try? JSONDecoder().decode(SessionTokens.self, from: response) {
-                    try self.writeTokens(tokens); self.currentSession = tokens
-                    self.signedInPromise.set(true)
+            switch tokenResult {
+            case let .failure(error):
+                completion(.failure(error))
+            case let .success(token):
+                // Omit source_lang. Languages can differ even on neighboring messages.
+                let payload: [String: Any] = ["texts": texts, "target_lang": Self.apiLanguage(toLang), "request_id": UUID().uuidString]
+                self.perform(path: "/v1/translate", payload: payload, token: token) { result in
+                    guard generation == self.generation, allowed() else {
+                        completion(.failure(URLError(.cancelled)))
+                        return
+                    }
+                    do {
+                        let reply = try JSONDecoder().decode(TranslationReply.self, from: result.get())
+                        guard reply.ok, let items = reply.translations, items.count == texts.count, items.allSatisfy({ !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) else {
+                            throw self.makeError(code: reply.code ?? "BAD_RESPONSE", message: reply.message ?? "翻译结果不完整")
+                        }
+                        completion(.success(items.map(\.text)))
+                    } catch { completion(.failure(error)) }
                 }
-                DispatchQueue.main.async { completion(.success(())) }
-            } catch { DispatchQueue.main.async { completion(.failure(error)) } }
+            }
         }
     }
 
-    public func logout() {
-        queue.async { self.currentSession = nil; self.signedInPromise.set(false); try? self.deleteTokens() }
-    }
-
-    public func translate(texts: [String], fromLang: String?, toLang: String, completion: @escaping (Result<[String], Error>) -> Void) {
-        queue.async {
-            do {
-                let token = try self.validAccessToken()
-                var payload: [String: Any] = ["texts": texts, "target_lang": Self.apiLanguage(toLang), "request_id": UUID().uuidString]
-                if let fromLang, !fromLang.isEmpty { payload["source_lang"] = Self.apiLanguage(fromLang) }
-                let body = try JSONSerialization.data(withJSONObject: payload)
-                let data = try self.perform(path: "/v1/translate", body: body, token: token)
-                let reply = try JSONDecoder().decode(TranslationReply.self, from: data)
-                guard reply.ok, let items = reply.translations, items.count == texts.count else {
-                    throw self.makeError(code: reply.code ?? "BAD_RESPONSE", message: reply.message ?? "翻译结果不完整")
-                }
-                DispatchQueue.main.async { completion(.success(items.map(\.text))) }
-            } catch { DispatchQueue.main.async { completion(.failure(error)) } }
-        }
-    }
-
-    private func validAccessToken() throws -> String {
-        guard let currentSession else { throw makeError(code: "LOGIN_REQUIRED", message: "请先登录 LingoLink 账号") }
-        if currentSession.expiresAt.timeIntervalSinceNow > 45 { return currentSession.accessToken }
-        let body = try JSONSerialization.data(withJSONObject: ["refresh_token": currentSession.refreshToken])
-        let data = try perform(path: "/v1/auth/refresh", body: body, token: nil)
-        let renewed = try JSONDecoder().decode(SessionTokens.self, from: data)
-        try writeTokens(renewed)
-        self.currentSession = renewed
-        return renewed.accessToken
-    }
-
-    private func perform(path: String, body: Data, token: String?) throws -> Data {
+    private func perform(path: String, payload: [String: Any], token: String?, completion: @escaping (Result<Data, Error>) -> Void) {
         var request = URLRequest(url: Self.gatewayURL.appendingPathComponent(String(path.dropFirst())))
-        request.httpMethod = "POST"; request.httpBody = body
+        request.httpMethod = "POST"
+        do {
+            request.httpBody = try JSONSerialization.data(withJSONObject: payload)
+        } catch {
+            completion(.failure(error))
+            return
+        }
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
-        let semaphore = DispatchSemaphore(value: 0)
-        var result: Result<(Data, URLResponse), Error>!
-        session.dataTask(with: request) { data, response, error in
-            if let error { result = .failure(error) }
-            else if let data, let response { result = .success((data, response)) }
-            else { result = .failure(self.makeError(code: "EMPTY_RESPONSE", message: "LingoLink 没有返回数据")) }
-            semaphore.signal()
-        }.resume()
-        semaphore.wait()
-        let (data, response) = try result.get()
-        guard let http = response as? HTTPURLResponse else { throw makeError(code: "BAD_RESPONSE", message: "无法识别 LingoLink 响应") }
-        guard (200..<300).contains(http.statusCode) else {
-            let failure = try? JSONDecoder().decode(FailureReply.self, from: data)
-            throw makeError(code: failure?.code ?? "HTTP_\(http.statusCode)", message: failure?.message ?? "LingoLink 请求失败")
+        let id = UUID()
+        let generation = self.generation
+        let task = self.session.dataTask(with: request) { data, response, error in
+            DispatchQueue.main.async {
+                self.tasks[id] = nil
+                guard self.generation == generation else {
+                    completion(.failure(URLError(.cancelled)))
+                    return
+                }
+                if let error {
+                    completion(.failure(error))
+                } else if let data, let http = response as? HTTPURLResponse {
+                    if (200..<300).contains(http.statusCode) {
+                        completion(.success(data))
+                    } else {
+                        let failure = try? JSONDecoder().decode(FailureReply.self, from: data)
+                        completion(.failure(self.makeError(code: failure?.code ?? "HTTP_\(http.statusCode)", message: failure?.message ?? "LingoLink 请求失败")))
+                    }
+                } else {
+                    completion(.failure(self.makeError(code: "EMPTY_RESPONSE", message: "LingoLink 没有返回数据")))
+                }
+            }
         }
-        return data
+        self.tasks[id] = task
+        task.resume()
     }
 
     private func makeError(code: String, message: String) -> NSError {
@@ -184,22 +265,23 @@ public final class LingoLinkTranslationService {
         return value
     }
 
-    private func readTokens() throws -> SessionTokens? {
+    private func readTokens() throws -> (tokens: SessionTokens, profile: String)? {
         let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: keychainService, kSecReturnData as String: true, kSecMatchLimit as String: kSecMatchLimitOne]
         var result: CFTypeRef?
         let status = SecItemCopyMatching(query as CFDictionary, &result)
         if status == errSecItemNotFound { return nil }
         guard status == errSecSuccess, let data = result as? Data else { throw makeError(code: "KEYCHAIN_READ", message: "无法读取 LingoLink 登录状态") }
-        struct Stored: Decodable { let accessToken: String; let refreshToken: String; let expiresAt: Date }
+        struct Stored: Decodable { let accessToken: String; let refreshToken: String; let expiresAt: Date; let profile: String }
         let stored = try JSONDecoder().decode(Stored.self, from: data)
-        return SessionTokens(accessToken: stored.accessToken, refreshToken: stored.refreshToken, expiresAt: stored.expiresAt)
+        return (SessionTokens(accessToken: stored.accessToken, refreshToken: stored.refreshToken, expiresAt: stored.expiresAt), stored.profile)
     }
 
-    private func writeTokens(_ tokens: SessionTokens) throws {
-        struct Stored: Encodable { let accessToken: String; let refreshToken: String; let expiresAt: Date }
-        let data = try JSONEncoder().encode(Stored(accessToken: tokens.accessToken, refreshToken: tokens.refreshToken, expiresAt: tokens.expiresAt))
+    private func writeTokens(_ tokens: SessionTokens, profile: String) throws {
+        struct Stored: Encodable { let accessToken: String; let refreshToken: String; let expiresAt: Date; let profile: String }
+        let data = try JSONEncoder().encode(Stored(accessToken: tokens.accessToken, refreshToken: tokens.refreshToken, expiresAt: tokens.expiresAt, profile: profile))
         let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: keychainService]
-        SecItemDelete(query as CFDictionary)
+        let status = SecItemUpdate(query as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+        if status == errSecSuccess { return }
         var item = query; item[kSecValueData as String] = data; item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         guard SecItemAdd(item as CFDictionary, nil) == errSecSuccess else { throw makeError(code: "KEYCHAIN_WRITE", message: "无法保存 LingoLink 登录状态") }
     }

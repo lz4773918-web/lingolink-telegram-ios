@@ -4368,7 +4368,6 @@ extension ChatControllerImpl {
                 return
             }
             let langCode = normalizeTranslationLanguage(langCode)
-            LingoLinkTranslationService.shared.setReadingLanguage(langCode)
             let _ = updateChatTranslationStateInteractively(engine: self.context.engine, peerId: peerId, threadId: self.chatLocation.threadId, { current in
                 return current?.withToLang(langCode).withIsEnabled(true)
             }).startStandalone()

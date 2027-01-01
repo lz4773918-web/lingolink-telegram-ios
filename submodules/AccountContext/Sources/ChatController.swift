@@ -58,6 +58,7 @@ public final class ChatMessageItemAssociatedData: Equatable {
     public let topicAuthorId: EnginePeer.Id?
     public let hasBots: Bool
     public let translateToLanguage: String?
+    public let lingoLinkLanguage: String?
     public let maxReadStoryId: Int32?
     public let recommendedChannels: RecommendedChannels?
     public let audioTranscriptionTrial: AudioTranscription.TrialState
@@ -113,6 +114,7 @@ public final class ChatMessageItemAssociatedData: Equatable {
         topicAuthorId: EnginePeer.Id? = nil,
         hasBots: Bool = false,
         translateToLanguage: String? = nil,
+        lingoLinkLanguage: String? = nil,
         maxReadStoryId: Int32? = nil,
         recommendedChannels: RecommendedChannels? = nil,
         audioTranscriptionTrial: AudioTranscription.TrialState = .defaultValue,
@@ -159,6 +161,7 @@ public final class ChatMessageItemAssociatedData: Equatable {
         self.alwaysDisplayTranscribeButton = alwaysDisplayTranscribeButton
         self.hasBots = hasBots
         self.translateToLanguage = translateToLanguage
+        self.lingoLinkLanguage = lingoLinkLanguage
         self.maxReadStoryId = maxReadStoryId
         self.recommendedChannels = recommendedChannels
         self.audioTranscriptionTrial = audioTranscriptionTrial
@@ -249,7 +252,7 @@ public final class ChatMessageItemAssociatedData: Equatable {
         if lhs.hasBots != rhs.hasBots {
             return false
         }
-        if lhs.translateToLanguage != rhs.translateToLanguage {
+        if lhs.translateToLanguage != rhs.translateToLanguage || lhs.lingoLinkLanguage != rhs.lingoLinkLanguage {
             return false
         }
         if lhs.maxReadStoryId != rhs.maxReadStoryId {

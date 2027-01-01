@@ -220,6 +220,7 @@ enum SettingsRowBuilder {
                 case .language:
                     let languageName = strings.primaryComponent.localizedName
                     cardRows.append(disclosure("language", icon: PresentationResourcesSettings.language, title: strings.Settings_AppLanguage, value: .text(languageName.isEmpty ? strings.Localization_LanguageName : languageName), destination: .language))
+                    cardRows.append(disclosure("lingoLink", icon: PresentationResourcesSettings.chatHistory, title: "LingoLink 翻译", destination: .lingoLink))
                 case .premium:
                     cardRows.append(disclosure("premium", icon: PresentationResourcesSettings.premium, title: strings.Settings_Premium, destination: .premium))
                 case let .stars(showsBalance):

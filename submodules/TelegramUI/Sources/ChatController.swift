@@ -2552,38 +2552,6 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
             guard let strongSelf = self, canSendMessagesToChat(strongSelf.presentationInterfaceState) else {
                 return
             }
-            let lingoLinkPeerId: EnginePeer.Id?
-            if case let .peer(peerId) = strongSelf.chatLocation {
-                lingoLinkPeerId = peerId
-            } else {
-                lingoLinkPeerId = nil
-            }
-            let lingoLinkPeerKey = lingoLinkPeerId.map { lingoLinkPeerKey($0) }
-            let shouldTranslateOutgoing = LingoLinkTranslationService.shared.isSignedIn
-                && lingoLinkPeerKey.map { LingoLinkTranslationService.shared.isAutoTranslationEnabled(peerKey: $0) } == true
-                && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            if shouldTranslateOutgoing {
-                let targetLanguage = lingoLinkPeerKey.map { LingoLinkTranslationService.shared.sendingTargetLanguage(peerKey: $0) } ?? LingoLinkTranslationService.shared.sendingTargetLanguage
-                LingoLinkTranslationService.shared.translate(texts: [text], fromLang: nil, toLang: targetLanguage) { [weak self] result in
-                    guard let self else { return }
-                    guard case let .success(translations) = result, let translated = translations.first else {
-                        let message: String
-                        if case let .failure(error) = result {
-                            message = "LingoLink 翻译失败：\(error.localizedDescription)\n\n可以发送原文。"
-                        } else {
-                            message = "LingoLink 没有返回译文。\n\n可以发送原文。"
-                        }
-                        let alert = textAlertController(context: self.context, updatedPresentationData: self.updatedPresentationData, title: "发送翻译失败", text: message, actions: [
-                            TextAlertAction(type: .defaultAction, title: "发送原文", action: { [weak self] in self?.sendLingoLinkText(text, sourceMessageId: sourceMessageId) }),
-                            TextAlertAction(type: .genericAction, title: self.presentationData.strings.Common_Cancel, action: {})
-                        ])
-                        self.present(alert, in: .window(.root))
-                        return
-                    }
-                    self.sendLingoLinkText(translated, sourceMessageId: sourceMessageId, originalText: text, translationTargetLanguage: targetLanguage)
-                }
-                return
-            }
             
             var isScheduledMessages = false
             if case .scheduledMessages = strongSelf.presentationInterfaceState.subject {
@@ -6947,25 +6915,6 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
         }
     }
 
-    private func sendLingoLinkText(_ text: String, sourceMessageId: EngineMessage.Id?, originalText: String? = nil, translationTargetLanguage: String? = nil) {
-        var attributes: [MessageAttribute] = []
-        let entities = generateTextEntities(text, enabledTypes: .all)
-        if !entities.isEmpty { attributes.append(TextEntitiesMessageAttribute(entities: entities)) }
-        if let originalText, let translationTargetLanguage, !originalText.isEmpty {
-            attributes.append(TranslationMessageAttribute(text: originalText, entities: generateTextEntities(originalText, enabledTypes: .all), toLang: translationTargetLanguage))
-        }
-        let replySubject = sourceMessageId.map { EngineMessageReplySubject(messageId: $0, quote: nil, innerSubject: nil) } ?? self.presentationInterfaceState.interfaceState.replyMessageSubject?.subjectModel
-        self.sendMessages([.message(text: text, attributes: attributes, inlineStickers: [:], mediaReference: nil, threadId: self.chatLocation.threadId, replyToMessageId: replySubject, replyToStoryId: nil, localGroupingKey: nil, correlationId: nil, bubbleUpEmojiOrStickersets: [])])
-        self.chatDisplayNode.collapseInput()
-        self.updateChatPresentationInterfaceState(animated: true, interactive: false, { state in
-            state.updatedInterfaceState {
-                $0.withUpdatedEffectiveInputState(ChatTextInputState(inputText: NSAttributedString(string: "")))
-                    .withUpdatedReplyMessageSubject(nil)
-                    .withUpdatedSendMessageEffect(nil)
-                    .withUpdatedPostSuggestionState(nil)
-            }
-        })
-    }
     
     required public init(coder aDecoder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
@@ -8704,44 +8653,21 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
     }
     
     @objc func moreButtonPressed() {
-        let currentPeerId: EnginePeer.Id?
-        if case let .peer(peerId) = self.chatLocation {
-            currentPeerId = peerId
-        } else {
-            currentPeerId = nil
-        }
-        let currentPeerKey = currentPeerId.map { lingoLinkPeerKey($0) }
-        let peerTranslationEnabled = currentPeerKey.map { LingoLinkTranslationService.shared.isAutoTranslationEnabled(peerKey: $0) } ?? false
-        let peerStatus = currentPeerId == nil ? "此会话暂不支持联系人级自动翻译" : (peerTranslationEnabled ? "此聊天：双向自动翻译已开启" : "此聊天：双向自动翻译已关闭")
-        let peerSendingLanguage = currentPeerKey.map { LingoLinkTranslationService.shared.sendingTargetLanguage(peerKey: $0) } ?? LingoLinkTranslationService.shared.sendingTargetLanguage
-        let accountStatus = LingoLinkTranslationService.shared.isSignedIn ? "收到翻译成：\(LingoLinkTranslationService.shared.readingTargetLanguage.uppercased()) · 本聊天发送成：\(peerSendingLanguage.uppercased())" : "登录或注册 LingoLink 后即可翻译。"
-        let alert = UIAlertController(title: "LingoLink", message: "\(peerStatus)\n\(accountStatus)", preferredStyle: .actionSheet)
-        if let currentPeerKey {
-            let peerTitle = self.presentationInterfaceState.renderedPeer?.peer?.displayTitle(strings: self.presentationData.strings, displayOrder: self.presentationData.nameDisplayOrder) ?? "当前聊天"
-            alert.addAction(UIAlertAction(title: "当前聊天翻译设置", style: .default, handler: { [weak self] _ in
-                guard let self else { return }
-                presentLingoLinkChatSettings(context: self.context, peerKey: currentPeerKey, peerTitle: peerTitle, present: { [weak self] controller in self?.push(controller) })
-            }))
-        }
-        alert.addAction(UIAlertAction(title: "账号与翻译设置", style: .default, handler: { [weak self] _ in
-            guard let self else { return }
-            presentLingoLinkSignIn(context: self.context, present: { [weak self] controller in self?.push(controller) })
-        }))
-        alert.addAction(UIAlertAction(title: "聊天更多选项", style: .default, handler: { [weak self] _ in
-            guard let self else { return }
-            self.moreBarButton.contextAction?(self.moreBarButton.containerNode, nil)
-        }))
-        alert.addAction(UIAlertAction(title: "取消", style: .cancel))
-        if let popover = alert.popoverPresentationController {
-            if let buttonItem = self.moreInfoNavigationButton?.buttonItem {
-                popover.barButtonItem = buttonItem
-            } else {
-                popover.sourceView = self.view
-                popover.sourceRect = CGRect(x: self.view.bounds.midX, y: self.view.bounds.midY, width: 1.0, height: 1.0)
-            }
-        }
-        self.present(alert, animated: true)
+        self.moreBarButton.contextAction?(self.moreBarButton.containerNode, nil)
         self.moreBarButton.play()
+    }
+
+    func openLingoLinkChatSettings() {
+        guard case let .peer(id) = self.chatLocation, lingoLinkSupportsPeer(context: self.context, id: id) else { return }
+        let name: String
+        if let peer = self.presentationInterfaceState.renderedPeer?.peer {
+            name = EnginePeer(peer).displayTitle(strings: self.presentationData.strings, displayOrder: self.presentationData.nameDisplayOrder)
+        } else {
+            name = "当前聊天"
+        }
+        presentLingoLinkChatSettings(context: self.context, peerKey: lingoLinkPeerKey(id), peerTitle: name, present: { [weak self] controller in
+            self?.push(controller)
+        })
     }
     
     public func beginClearHistory(type: InteractiveHistoryClearingType) {

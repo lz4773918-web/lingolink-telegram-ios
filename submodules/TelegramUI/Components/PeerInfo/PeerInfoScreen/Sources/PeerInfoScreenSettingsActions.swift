@@ -5,6 +5,7 @@ import AccountContext
 import SwiftSignalKit
 import TelegramCore
 import SettingsUI
+import TranslateUI
 import PeerInfoStoryGridScreen
 import CallListUI
 import ContactListUI
@@ -156,6 +157,8 @@ extension PeerInfoScreenNode {
             push(dataAndStorageController(context: self.context))
         case .appearance:
             push(themeSettingsController(context: self.context))
+        case .lingoLink:
+            presentLingoLinkSignIn(context: self.context, present: push)
         case .language:
             push(LocalizationListController(context: self.context))
         case .premium:

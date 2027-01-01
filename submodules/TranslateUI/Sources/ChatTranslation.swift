@@ -103,12 +103,6 @@ public func chatTranslationSharesPeerChoice(peer: EnginePeer?) -> Bool {
     return true
 }
 
-/// Stable local key for an individual Telegram peer. LingoLink's opt-in is per chat and is
-/// deliberately independent of Telegram's account-wide automatic translation preference.
-public func lingoLinkPeerKey(_ peerId: EnginePeer.Id) -> String {
-    return "\(peerId.namespace._internalGetInt32Value()):\(peerId.id._internalGetInt64Value())"
-}
-
 /// The choice to store for a peer that has none yet, from the state of one of its locations: translation was stored
 /// per topic before the choice was shared, so a location translated then enables the whole peer.
 public func chatTranslationPeerChoiceToMigrate(locationState: ChatTranslationState, peerChoice: ChatTranslationPeerChoice?) -> ChatTranslationPeerChoice? {
@@ -239,47 +233,7 @@ public func updateChatTranslationStateInteractively(engine: TelegramEngine, peer
 }
 
 
-@available(iOS 12.0, *)
-private let languageRecognizer = NLLanguageRecognizer()
-
 public func translateMessageIds(context: AccountContext, messageIds: [EngineMessage.Id], fromLang: String?, toLang: String) -> Signal<Never, NoError> {
-    if LingoLinkTranslationService.shared.isSignedIn {
-        let targetLanguage = LingoLinkTranslationService.shared.readingTargetLanguage
-        return context.account.postbox.transaction { transaction -> [(EngineMessage.Id, String)] in
-            var entries: [(EngineMessage.Id, String)] = []
-            for id in messageIds {
-                guard let message = transaction.getMessage(id), message.author?.id != context.account.peerId else { continue }
-                guard !message.attributes.contains(where: { ($0 as? TranslationMessageAttribute)?.toLang == targetLanguage }) else { continue }
-                let text = message.text.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !text.isEmpty else { continue }
-                if #available(iOS 12.0, *) {
-                    languageRecognizer.processString(String(text.prefix(256)))
-                    let detected = languageRecognizer.dominantLanguage?.rawValue
-                    languageRecognizer.reset()
-                    if let detected, normalizeTranslationLanguage(detected) == targetLanguage { continue }
-                }
-                entries.append((id, message.text))
-            }
-            return entries
-        }
-        |> mapToSignal { entries -> Signal<Never, NoError> in
-            guard !entries.isEmpty else { return .complete() }
-            let ids = entries.map(\.0)
-            let texts = entries.map(\.1)
-            return Signal { subscriber in
-                LingoLinkTranslationService.shared.translate(texts: texts, fromLang: fromLang, toLang: targetLanguage) { result in
-                    if case let .success(translations) = result, translations.count == ids.count {
-                        let _ = context.engine.messages.storeLocallyTranslatedMessages(messageIds: ids, texts: translations, toLang: targetLanguage).start(completed: {
-                            subscriber.putCompletion()
-                        })
-                        return
-                    }
-                    subscriber.putCompletion()
-                }
-                return ActionDisposable {}
-            }
-        }
-    }
     return context.account.postbox.transaction { transaction -> Signal<Never, NoError> in
         var messageIdsToTranslate: [EngineMessage.Id] = []
         var messageIdsSet = Set<EngineMessage.Id>()
@@ -287,8 +241,7 @@ public func translateMessageIds(context: AccountContext, messageIds: [EngineMess
             if let message = transaction.getMessage(messageId) {
                 if let replyAttribute = message.attributes.first(where: { $0 is ReplyMessageAttribute }) as? ReplyMessageAttribute, let replyMessage = message.associatedMessages[replyAttribute.messageId] {
                     if !replyMessage.text.isEmpty {
-                        if let translation = replyMessage.attributes.first(where: { $0 is TranslationMessageAttribute }) as? TranslationMessageAttribute, translation.toLang == toLang {
-                        } else {
+                        if !replyMessage.attributes.contains(where: { ($0 as? TranslationMessageAttribute)?.toLang == toLang }) {
                             if !messageIdsSet.contains(replyMessage.id) {
                                 messageIdsToTranslate.append(replyMessage.id)
                                 messageIdsSet.insert(replyMessage.id)
@@ -299,7 +252,7 @@ public func translateMessageIds(context: AccountContext, messageIds: [EngineMess
                 guard message.author?.id != context.account.peerId else {
                     continue
                 }
-                if let translation = message.attributes.first(where: { $0 is TranslationMessageAttribute }) as? TranslationMessageAttribute, translation.toLang == toLang {
+                if message.attributes.contains(where: { ($0 as? TranslationMessageAttribute)?.toLang == toLang }) {
                     continue
                 }
                 
@@ -349,55 +302,45 @@ public func translateMessageIds(context: AccountContext, messageIds: [EngineMess
     } |> switchToLatest
 }
 
+/// Select the history provider without writing LingoLink choices into Telegram's native cache.
+public func chatHistoryTranslationState(context: AccountContext, peerId: EnginePeer.Id, threadId: Int64?, allowLingoLink: Bool) -> Signal<(ChatTranslationState?, String?), NoError> {
+    let native = chatTranslationState(context: context, peerId: peerId, threadId: threadId)
+    |> map { state -> (ChatTranslationState?, String?) in (state, nil) }
+    guard allowLingoLink, lingoLinkSupportsPeer(context: context, id: peerId) else { return native }
+    let key = lingoLinkPeerKey(peerId)
+    return LingoLinkTranslationService.forAccount(context).settingsSignal
+    |> map { preferences -> String? in
+        guard let preferences, preferences.enabled.contains(key) else { return nil }
+        return preferences.readingLanguage(key)
+    }
+    |> distinctUntilChanged
+    |> mapToSignal { language -> Signal<(ChatTranslationState?, String?), NoError> in
+        if let language { return .single((nil, language)) }
+        return native
+    }
+}
+
 public func chatTranslationState(context: AccountContext, peerId: EnginePeer.Id, threadId: Int64?) -> Signal<ChatTranslationState?, NoError> {
     let sharesPeerChoice = context.engine.data.get(TelegramEngine.EngineData.Item.Peer.Peer(id: peerId))
     |> map { peer -> Bool in
         return chatTranslationSharesPeerChoice(peer: peer)
     }
-    
+
     return chatTranslationLocationState(context: context, peerId: peerId, threadId: threadId)
     |> mapToSignal { state -> Signal<ChatTranslationState?, NoError> in
         guard let state else {
-            return combineLatest(
-                LingoLinkTranslationService.shared.autoTranslationEnabledSignal(peerKey: lingoLinkPeerKey(peerId)),
-                combineLatest(LingoLinkTranslationService.shared.signedInSignal, LingoLinkTranslationService.shared.readingLanguageSignal)
-            )
-            |> map { peerAutoTranslateEnabled, accountState -> ChatTranslationState? in
-                let (isSignedIn, readingLanguage) = accountState
-                guard peerAutoTranslateEnabled && isSignedIn else {
-                    return nil
-                }
-                // No reliable language sample is available yet. Passing an empty source language
-                // lets LingoLink detect it, while still enabling this explicitly selected chat.
-                return ChatTranslationState(baseLang: readingLanguage, fromLang: "", timestamp: nil, toLang: readingLanguage, isEnabled: true)
-            }
+            return .single(nil)
         }
-        return combineLatest(
-            combineLatest(sharesPeerChoice, cachedChatTranslationPeerChoice(engine: context.engine, peerId: peerId)),
-            combineLatest(
-                LingoLinkTranslationService.shared.autoTranslationEnabledSignal(peerKey: lingoLinkPeerKey(peerId)),
-                combineLatest(LingoLinkTranslationService.shared.signedInSignal, LingoLinkTranslationService.shared.readingLanguageSignal)
-            )
-        )
-        |> map { stateAndChoice, lingoLinkState -> ChatTranslationState? in
-            let (sharesPeerChoice, peerChoice) = stateAndChoice
-            let (peerAutoTranslateEnabled, accountState) = lingoLinkState
-            let (isSignedIn, readingLanguage) = accountState
-            let effectiveState: ChatTranslationState
-            if sharesPeerChoice {
-                if let migratedChoice = chatTranslationPeerChoiceToMigrate(locationState: state, peerChoice: peerChoice) {
-                    // Every subscriber of the chat (its bar, its history) may write the same choice; the writes are idempotent.
-                    let _ = updateChatTranslationPeerChoice(engine: context.engine, peerId: peerId, choice: migratedChoice).start()
-                }
-                effectiveState = effectiveChatTranslationState(state, peerChoice: peerChoice)
-            } else {
-                effectiveState = state
+        return combineLatest(sharesPeerChoice, cachedChatTranslationPeerChoice(engine: context.engine, peerId: peerId))
+        |> map { sharesPeerChoice, peerChoice -> ChatTranslationState? in
+            guard sharesPeerChoice else {
+                return state
             }
-            if peerAutoTranslateEnabled && isSignedIn {
-                return effectiveState.withToLang(readingLanguage).withIsEnabled(true)
-            } else {
-                return effectiveState
+            if let migratedChoice = chatTranslationPeerChoiceToMigrate(locationState: state, peerChoice: peerChoice) {
+                // Every subscriber of the chat (its bar, its history) may write the same choice; the writes are idempotent.
+                let _ = updateChatTranslationPeerChoice(engine: context.engine, peerId: peerId, choice: migratedChoice).start()
             }
+            return effectiveChatTranslationState(state, peerChoice: peerChoice)
         }
     }
     |> distinctUntilChanged
@@ -407,13 +350,13 @@ private func chatTranslationLocationState(context: AccountContext, peerId: Engin
     if peerId.id == EnginePeer.Id.Id._internalFromInt64Value(777000) {
         return .single(nil)
     }
-    
+
     guard canTranslateChats(context: context) else {
         return .single(nil)
     }
-    
+
     let loggingEnabled = context.sharedContext.immediateExperimentalUISettings.logLanguageRecognition
-    
+
     if #available(iOS 12.0, *) {
         var baseLang = context.sharedContext.currentPresentationData.with { $0 }.strings.baseLanguageCode
         let rawSuffix = "-raw"
@@ -431,28 +374,16 @@ private func chatTranslationLocationState(context: AccountContext, peerId: Engin
         })
 
         return combineLatest(
-            combineLatest(
-                translationSettings,
-                context.engine.data.subscribe(TelegramEngine.EngineData.Item.Peer.AutoTranslateEnabled(id: peerId))
-            ),
-            combineLatest(
-                LingoLinkTranslationService.shared.autoTranslationEnabledSignal(peerKey: lingoLinkPeerKey(peerId)),
-                combineLatest(LingoLinkTranslationService.shared.signedInSignal, LingoLinkTranslationService.shared.readingLanguageSignal)
-            )
+            translationSettings,
+            context.engine.data.subscribe(TelegramEngine.EngineData.Item.Peer.AutoTranslateEnabled(id: peerId))
         )
-        |> mapToSignal { state, lingoLinkState in
-            let (settings, autoTranslateEnabled) = state
-            let (peerAutoTranslateEnabled, accountState) = lingoLinkState
-            let (isSignedIn, readingLanguage) = accountState
-            let useLingoLinkForPeer = peerAutoTranslateEnabled && isSignedIn
-            if !settings.translateChats && !autoTranslateEnabled && !useLingoLinkForPeer {
+        |> mapToSignal { settings, autoTranslateEnabled in
+            if !settings.translateChats && !autoTranslateEnabled {
                 return .single(nil)
             }
-            
+
             var dontTranslateLanguages = Set<String>()
-            if useLingoLinkForPeer {
-                dontTranslateLanguages.insert(normalizeTranslationLanguage(readingLanguage))
-            } else if let ignoredLanguages = settings.ignoredLanguages {
+            if let ignoredLanguages = settings.ignoredLanguages {
                 dontTranslateLanguages = Set(ignoredLanguages)
             } else {
                 dontTranslateLanguages.insert(baseLang)
@@ -460,13 +391,13 @@ private func chatTranslationLocationState(context: AccountContext, peerId: Engin
                     dontTranslateLanguages.insert(language)
                 }
             }
-            
+
             return cachedChatTranslationState(engine: context.engine, peerId: peerId, threadId: threadId)
             |> mapToSignal { cached in
                 let currentTime = Int32(CFAbsoluteTimeGetCurrent() + kCFAbsoluteTimeIntervalSince1970)
                 if let cached, let timestamp = cached.timestamp, cached.baseLang == baseLang && currentTime - timestamp < 60 * 60 {
                     if !dontTranslateLanguages.contains(cached.fromLang) {
-                        return .single(cached.withToLang(useLingoLinkForPeer ? readingLanguage : cached.toLang).withIsEnabled(cached.isEnabled || useLingoLinkForPeer))
+                        return .single(cached)
                     } else {
                         return .single(nil)
                     }
@@ -480,7 +411,8 @@ private func chatTranslationLocationState(context: AccountContext, peerId: Engin
                         |> take(1)
                         |> map { messageHistoryView, _, _ -> ChatTranslationState? in
                             let messages = messageHistoryView.entries.map(\.message)
-                            
+                            let languageRecognizer = NLLanguageRecognizer()
+
                             if loggingEnabled {
                                 Logger.shared.log("ChatTranslation", "Start language recognizing for \(peerId)")
                             }
@@ -518,15 +450,15 @@ private func chatTranslationLocationState(context: AccountContext, peerId: Engin
                                                 }
                                             }
                                         }
-                                        
+
                                         if message.text.count < 10 {
                                             continue
                                         }
-                                        
+
                                         languageRecognizer.processString(text)
                                         let hypotheses = languageRecognizer.languageHypotheses(withMaximum: 4)
                                         languageRecognizer.reset()
-                                        
+
                                         let filteredLanguages = hypotheses.filter { supportedTranslationLanguages.contains(normalizeTranslationLanguage($0.key.rawValue)) }.sorted(by: { $0.value > $1.value })
                                         if let language = filteredLanguages.first {
                                             let fromLang = normalizeTranslationLanguage(language.key.rawValue)
@@ -543,7 +475,7 @@ private func chatTranslationLocationState(context: AccountContext, peerId: Engin
                                     break
                                 }
                             }
-                                                        
+
                             var mostFrequent: (String, Int)?
                             for (lang, count) in fromLangs {
                                 if let current = mostFrequent {
@@ -558,23 +490,21 @@ private func chatTranslationLocationState(context: AccountContext, peerId: Engin
                             if loggingEnabled {
                                 Logger.shared.log("ChatTranslation", "Ended with: \(fromLang)")
                             }
-                            
+
                             let isEnabled: Bool
-                            if useLingoLinkForPeer {
-                                isEnabled = true
-                            } else if let currentIsEnabled = cached?.isEnabled {
+                            if let currentIsEnabled = cached?.isEnabled {
                                 isEnabled = currentIsEnabled
                             } else if autoTranslateEnabled {
                                 isEnabled = true
                             } else {
                                 isEnabled = false
                             }
-                            
+
                             let state = ChatTranslationState(
                                 baseLang: baseLang,
                                 fromLang: fromLang,
                                 timestamp: currentTime,
-                                toLang: useLingoLinkForPeer ? readingLanguage : cached?.toLang,
+                                toLang: cached?.toLang,
                                 isEnabled: isEnabled
                             )
                             let _ = updateChatTranslationState(engine: context.engine, peerId: peerId, threadId: threadId, state: state).start()

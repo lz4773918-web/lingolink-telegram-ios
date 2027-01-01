@@ -437,15 +437,17 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
                                 messageEntities = summary.entities
                                 isTranslating = false
                                 isSummaryApplied = true
-                            } else if let attribute = item.message.attributes.first(where: { $0 is TranslationMessageAttribute }) as? TranslationMessageAttribute, !attribute.text.isEmpty, attribute.toLang == translateToLanguage {
-                                inlineTranslation = (attribute.text, "译文 · \(attribute.toLang.uppercased())")
+                            } else if let attribute = item.message.attributes.first(where: { ($0 as? TranslationMessageAttribute)?.toLang == translateToLanguage }) as? TranslationMessageAttribute, !attribute.text.isEmpty {
+                                rawText = attribute.text
+                                messageEntities = attribute.entities
                                 isTranslating = false
                             }
                         }
-                    } else if !incoming, let attribute = item.message.attributes.first(where: { $0 is TranslationMessageAttribute }) as? TranslationMessageAttribute, !attribute.text.isEmpty {
-                        // LingoLink sends the translated text to the other person and keeps the typed
-                        // source text as a local attribute, so both appear together in this bubble.
-                        inlineTranslation = (attribute.text, "原文")
+                    }
+                    if case .messageOptions? = item.associatedData.subject {
+                    } else if !isSummarized, item.attributes.updatingMedia == nil, let language = item.associatedData.lingoLinkLanguage,
+                              let translation = LingoLinkMessageTranslation.visibleParts(item.message, kind: .text, language: language)?.first {
+                        inlineTranslation = (translation, "译文 · \(language.uppercased())")
                     }
                 }
                 
@@ -638,7 +640,7 @@ public class ChatMessageTextBubbleContentNode: ChatMessageBubbleContentNode {
                     ]))
                     combinedText.append(NSAttributedString(string: inlineTranslation.text, attributes: [
                         .font: UIFont.systemFont(ofSize: max(12.0, textFont.pointSize - 1.0)),
-                        .foregroundColor: messageTheme.secondaryTextColor
+                        .foregroundColor: messageTheme.primaryTextColor
                     ]))
                     attributedText = combinedText
                 }

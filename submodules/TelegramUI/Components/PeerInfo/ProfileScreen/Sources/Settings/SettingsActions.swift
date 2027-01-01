@@ -6,6 +6,7 @@ import TelegramCore
 import TelegramPresentationData
 import AccountContext
 import SettingsUI
+import TranslateUI
 import PeerInfoStoryGridScreen
 import CallListUI
 import ContactListUI
@@ -40,6 +41,7 @@ enum SettingsDestination {
     case dataAndStorage
     case appearance
     case language
+    case lingoLink
     case premium
     case premiumGift
     case stickers
@@ -210,6 +212,8 @@ extension SettingsScreen {
             self.trimPush(dataAndStorageController(context: context))
         case .appearance:
             self.trimPush(themeSettingsController(context: context))
+        case .lingoLink:
+            presentLingoLinkSignIn(context: context, present: { [weak self] controller in self?.trimPush(controller) })
         case .language:
             self.trimPush(LocalizationListController(context: context))
         case .premium:

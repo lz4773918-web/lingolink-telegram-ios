@@ -127,6 +127,8 @@ extension ChatControllerImpl {
         switch action {
         case .spacer, .toggleInfoPanel:
             break
+        case .lingoLink:
+            self.openLingoLinkChatSettings()
         case .toggleSideList:
             self.toggleSideList()
         case .cancelMessageSelection:

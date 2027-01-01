@@ -7,6 +7,7 @@ import TelegramPresentationData
 import AccountContext
 import ChatPresentationInterfaceState
 import ChatNavigationButton
+import TranslateUI
 
 func leftNavigationButtonForChatInterfaceState(_ presentationInterfaceState: ChatPresentationInterfaceState, subject: ChatControllerSubject?, strings: PresentationStrings, currentButton: ChatNavigationButton?, target: Any?, selector: Selector?) -> ChatNavigationButton? {
     if let _ = presentationInterfaceState.interfaceState.selectionState {
@@ -307,7 +308,15 @@ func secondaryRightNavigationButtonForChatInterfaceState(context: AccountContext
         if case .peer(context.account.peerId) = presentationInterfaceState.chatLocation, presentationInterfaceState.subject != .scheduledMessages, presentationInterfaceState.hasSavedChats {
             return moreInfoNavigationButton
         }
+        if case let .peer(id) = presentationInterfaceState.chatLocation,
+           lingoLinkSupportsPeer(context: context, id: id), lingoLinkSupportsSubject(presentationInterfaceState.subject) {
+            if let currentButton, currentButton.action == .lingoLink { return currentButton }
+            let icon = UIImage(bundleImageName: "Chat/Title Panels/Translate")?.withRenderingMode(.alwaysTemplate) ?? UIImage(systemName: "globe")
+            let item = UIBarButtonItem(image: icon, style: .plain, target: target, action: selector)
+            item.accessibilityLabel = "聊天翻译"
+            return ChatNavigationButton(action: .lingoLink, buttonItem: item)
+        }
     }
-    
+
     return nil
 }

@@ -1493,6 +1493,24 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
                 if let peerId = chatPresentationInterfaceState.chatLocation.peerId, peerId.namespace == Namespaces.Peer.SecretChat {
                     canTranslate = false
                 }
+                // Reuse the bilingual bubble's exact cached text. Telegram's own Translate
+                // action remains available with its normal language picker.
+                if case let .peer(peerId) = chatPresentationInterfaceState.chatLocation,
+                   peerId == message.id.peerId, lingoLinkSupportsPeer(context: context, id: peerId),
+                   lingoLinkSupportsSubject(chatPresentationInterfaceState.subject), !isCopyProtected,
+                   let preferences = LingoLinkTranslationService.forAccount(context).settings,
+                   preferences.enabled.contains(lingoLinkPeerKey(peerId)),
+                   let source = LingoLinkMessageTranslation.Source(message: message, kind: richTranslationPage == nil ? .text : .rich),
+                   let original = source.parts.first,
+                   let translated = source.cached(in: message, language: preferences.readingLanguage(lingoLinkPeerKey(peerId)))?.first,
+                   translated != original {
+                    actions.append(.action(ContextMenuActionItem(text: "查看双语对照", icon: { theme in
+                        return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Translate"), color: theme.actionSheet.primaryTextColor)
+                    }, action: { _, finish in
+                        finish(.default)
+                        controllerInteraction.navigationController()?.pushViewController(LingoLinkResultController(context: context, original: original, translated: translated, canCopy: !isCopyProtected))
+                    })))
+                }
                 if canTranslate {
                     actions.append(.action(ContextMenuActionItem(text: chatPresentationInterfaceState.strings.Conversation_ContextMenuTranslate, icon: { theme in
                         return generateTintedImage(image: UIImage(bundleImageName: "Chat/Context Menu/Translate"), color: theme.actionSheet.primaryTextColor)

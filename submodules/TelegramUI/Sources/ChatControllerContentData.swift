@@ -2236,9 +2236,11 @@ extension ChatControllerImpl {
                             maybeSuggestPremium = true
                         }
                         if (isPremium || maybeSuggestPremium || hasAutoTranslate) && !isHidden {
-                            return chatTranslationState(context: context, peerId: peerId, threadId: chatLocation.threadId)
-                            |> map { translationState -> ChatPresentationTranslationState? in
-                                if let translationState, translationState.isEnabled || (!translationState.fromLang.isEmpty && translationState.fromLang != baseLanguageCode) {
+                            let allowLingoLink: Bool
+                            if case .peer = chatLocation { allowLingoLink = lingoLinkSupportsSubject(initialSubject) } else { allowLingoLink = false }
+                            return chatHistoryTranslationState(context: context, peerId: peerId, threadId: chatLocation.threadId, allowLingoLink: allowLingoLink)
+                            |> map { translationState, _ -> ChatPresentationTranslationState? in
+                                if let translationState, !translationState.fromLang.isEmpty && translationState.fromLang != baseLanguageCode {
                                     return ChatPresentationTranslationState(isEnabled: translationState.isEnabled, fromLang: translationState.fromLang, toLang: translationState.toLang ?? baseLanguageCode)
                                 } else {
                                     return nil

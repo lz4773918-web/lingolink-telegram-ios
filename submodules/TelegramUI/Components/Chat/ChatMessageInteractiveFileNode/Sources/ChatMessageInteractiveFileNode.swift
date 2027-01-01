@@ -931,7 +931,9 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
                             displayTrailingAnimatedDots = true
                             textString = modifiedString
                         } else {
-                            if let translateToLanguage = arguments.associatedData.translateToLanguage, !text.isEmpty && arguments.incoming {
+                            if let translation = LingoLinkMessageTranslation.visibleParts(arguments.message, kind: .transcript, language: arguments.associatedData.lingoLinkLanguage)?.first {
+                                textString = NSAttributedString(string: text + "\n\n" + translation, font: textFont, textColor: messageTheme.primaryTextColor)
+                            } else if let translateToLanguage = arguments.associatedData.translateToLanguage, !text.isEmpty && arguments.incoming {
                                 isTranslating = true
                                 for attribute in arguments.message.attributes {
                                     if let attribute = attribute as? TranslationMessageAttribute, !attribute.text.isEmpty, attribute.toLang == translateToLanguage {

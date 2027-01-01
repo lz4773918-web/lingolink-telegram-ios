@@ -173,9 +173,6 @@ public func normalizeTranslationLanguage(_ code: String) -> String {
 }
 
 public func canTranslateChats(context: AccountContext) -> Bool {
-    if LingoLinkTranslationService.shared.isSignedIn {
-        return true
-    }
     let translationConfiguration = TranslationConfiguration.with(appConfiguration: context.currentAppConfiguration.with { $0 })
     var chatTranslationAvailable = true
     switch translationConfiguration.auto {
@@ -265,64 +262,7 @@ public func richMessageTranslationPage(messageText: String, richText: RichTextMe
 /// translation sheet detect a rich message's language from. `InstantPage.plainText` (the text fallback of a draft
 /// carried as a page) keeps only paragraphs, code and quotes, so a page of headings and lists would read as empty.
 public func instantPageTranslationText(_ instantPage: InstantPage) -> String {
-    var pieces: [String] = []
-    collectInstantPageTranslationText(instantPage.blocks, into: &pieces)
-    return pieces.joined(separator: "\n")
-}
-
-private func collectInstantPageTranslationText(_ blocks: [InstantPageBlock], into pieces: inout [String]) {
-    func append(_ text: RichText?) {
-        if let text = text?.plainText, !text.isEmpty {
-            pieces.append(text)
-        }
-    }
-    
-    for block in blocks {
-        switch block {
-        case let .title(text), let .subtitle(text), let .header(text), let .subheader(text), let .paragraph(text), let .footer(text), let .kicker(text), let .thinking(text):
-            append(text)
-        case let .heading(text, _):
-            append(text)
-        case let .preformatted(text, _):
-            append(text)
-        case let .list(items, _):
-            for item in items {
-                switch item {
-                case let .text(text, _, _):
-                    append(text)
-                case let .blocks(blocks, _, _):
-                    collectInstantPageTranslationText(blocks, into: &pieces)
-                case .unknown:
-                    break
-                }
-            }
-        case let .blockQuote(blocks, caption, _):
-            collectInstantPageTranslationText(blocks, into: &pieces)
-            append(caption)
-        case let .pullQuote(text, caption):
-            append(text)
-            append(caption)
-        case let .details(title, blocks, _):
-            append(title)
-            collectInstantPageTranslationText(blocks, into: &pieces)
-        case let .table(title, rows, _, _, _):
-            append(title)
-            for row in rows {
-                for cell in row.cells {
-                    append(cell.text)
-                }
-            }
-        case let .image(_, caption, _, _, _), let .video(_, caption, _, _, _), let .audio(_, caption), let .document(_, caption), let .webEmbed(_, _, _, caption, _, _, _), let .map(_, _, _, _, caption):
-            append(caption.text)
-        case let .postEmbed(_, _, _, _, _, blocks, caption), let .collage(blocks, caption), let .slideshow(blocks, caption):
-            collectInstantPageTranslationText(blocks, into: &pieces)
-            append(caption.text)
-        case let .cover(block):
-            collectInstantPageTranslationText([block], into: &pieces)
-        case .unsupported, .authorDate, .formula, .divider, .anchor, .buttonRow, .channelBanner, .relatedArticles:
-            break
-        }
-    }
+    return LingoLinkMessageTranslation.pageText(instantPage)
 }
 
 public func systemLanguageCodes() -> [String] {

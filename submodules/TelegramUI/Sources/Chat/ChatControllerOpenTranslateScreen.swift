@@ -65,21 +65,6 @@ extension ChatControllerImpl {
                 let _ = ApplicationSpecificNotice.incrementTranslationSuggestion(accountManager: context.sharedContext.accountManager, timestamp: Int32(Date().timeIntervalSince1970)).startStandalone()
 
                 let translationConfiguration = TranslationConfiguration.with(appConfiguration: context.currentAppConfiguration.with { $0 })
-                if LingoLinkTranslationService.shared.isSignedIn {
-                    let targetLanguage = LingoLinkTranslationService.shared.preferredTargetLanguage
-                    LingoLinkTranslationService.shared.translate(texts: [text], fromLang: language, toLang: targetLanguage) { [weak self] result in
-                        guard let self else { return }
-                        switch result {
-                        case let .success(translations):
-                            guard let translated = translations.first else { return }
-                            let controller = LingoLinkResultController(context: context, original: text, translated: translated, canCopy: canCopy)
-                            self.push(controller)
-                        case let .failure(error):
-                            self.present(textAlertController(context: context, updatedPresentationData: self.updatedPresentationData, title: "LingoLink 翻译失败", text: error.localizedDescription, actions: [TextAlertAction(type: .defaultAction, title: self.presentationData.strings.Common_OK, action: {})]), in: .window(.root))
-                        }
-                    }
-                    return
-                }
                 var useSystemTranslation = false
                 switch translationConfiguration.manual {
                 case .system:

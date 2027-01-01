@@ -68,6 +68,7 @@ import LegacyChatHeaderPanelComponent
 import ChatSearchNavigationContentNode
 import GroupCallHeaderPanelComponent
 import PresentationDataUtils
+import TranslateUI
 import TextProcessingScreen
 import Pasteboard
 import UndoUI
@@ -699,6 +700,7 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
     }
     
     private var lastSendTimestamp = 0.0
+    private var lingoLinkRequest: UUID?
     
     private var openStickersBeginWithEmoji: Bool = false
     private var openStickersDisposable: Disposable?
@@ -5543,7 +5545,11 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
         }
     }
 
-    func sendCurrentMessage(silentPosting: Bool? = nil, scheduleTime: Int32? = nil, repeatPeriod: Int32? = nil, postpone: Bool = false, messageEffect: ChatSendMessageEffect? = nil, sendWithoutFormatting: Bool = false, completion: @escaping () -> Void = {}) {
+    func sendCurrentMessage(silentPosting: Bool? = nil, scheduleTime: Int32? = nil, repeatPeriod: Int32? = nil, postpone: Bool = false, messageEffect: ChatSendMessageEffect? = nil, sendWithoutFormatting: Bool = false, lingoLinkOverride: NSAttributedString? = nil, completion: @escaping () -> Void = {}) {
+        guard self.lingoLinkRequest == nil else {
+            self.controllerInteraction.displayUndo(.info(title: nil, text: "正在翻译，请稍候", timeout: 1.5, customUndoText: nil))
+            return
+        }
         guard let textInputPanelNode = self.inputPanelNode as? ChatTextInputPanelNode else {
             return
         }
@@ -5608,7 +5614,9 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                 return
             }
             
-            if sendWithoutFormatting {
+            if let lingoLinkOverride {
+                effectiveInputText = lingoLinkOverride
+            } else if sendWithoutFormatting {
                 effectiveInputText = entityPreservingFallbackAttributedString(from: composeContent, preserveCustomEmoji: { [weak self] _, file in
                     guard let self else {
                         return false
@@ -5754,6 +5762,74 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                 }
             }
             
+            // Translate only new text in the real composer. Keyboard buttons, edits, forwards,
+            // interactive emoji and structural rich messages retain their Telegram semantics.
+            if lingoLinkOverride == nil, isNewMessage, !sendAsRichMessage, !isSecretChat,
+               case let .peer(peerId) = self.chatLocation, lingoLinkSupportsPeer(context: self.context, id: peerId),
+               lingoLinkSupportsSubject(effectivePresentationInterfaceState.subject),
+               effectivePresentationInterfaceState.interfaceState.postSuggestionState == nil,
+               !effectiveInputText.string.isEmpty {
+                let client = LingoLinkTranslationService.forAccount(self.context)
+                let peerKey = lingoLinkPeerKey(peerId)
+                let source = effectiveInputText.string.trimmingCharacters(in: .whitespacesAndNewlines)
+                if let preferences = client.settings, preferences.enabled.contains(peerKey),
+                   !source.hasPrefix("/"), self.interactiveEmojis?.emojis.contains(source) != true,
+                   lingoLinkNeedsTranslation(source, target: preferences.sendingLanguage(peerKey)) {
+                    let target = preferences.sendingLanguage(peerKey)
+                    let session = client.sessionId
+                    let input = textInputPanelNode.inputTextState.content
+                    let state = effectivePresentationInterfaceState.interfaceState
+                    let location = self.chatLocation
+                    let subject = effectivePresentationInterfaceState.subject
+                    let request = UUID()
+                    self.lingoLinkRequest = request
+                    let valid: () -> Bool = { [weak self, weak textInputPanelNode] in
+                        guard let self, let textInputPanelNode, self.inputPanelNode === textInputPanelNode,
+                              self.controller != nil, self.view.window != nil,
+                              self.chatLocation == location, self.chatPresentationInterfaceState.subject == subject,
+                              canSendMessagesToChat(self.chatPresentationInterfaceState),
+                              textInputPanelNode.inputTextState.content == input,
+                              client.sessionId == session, let current = client.settings,
+                              current.enabled.contains(peerKey), current.sendingLanguage(peerKey) == target else { return false }
+                        let latest = self.chatPresentationInterfaceState.interfaceState
+                        return latest.editMessage == nil && latest.postSuggestionState == nil
+                            && latest.replyMessageSubject == state.replyMessageSubject
+                            && latest.forwardMessageIds == state.forwardMessageIds
+                            && latest.forwardOptionsState == state.forwardOptionsState
+                            && latest.composeDisableUrlPreviews == state.composeDisableUrlPreviews
+                            && latest.sendMessageEffect == state.sendMessageEffect
+                            && latest.silentPosting == state.silentPosting
+                    }
+                    let resume: (NSAttributedString) -> Void = { [weak self] output in
+                        guard let self, self.lingoLinkRequest == nil, valid() else { return }
+                        self.sendCurrentMessage(silentPosting: silentPosting, scheduleTime: scheduleTime, repeatPeriod: repeatPeriod, postpone: postpone, messageEffect: messageEffect, sendWithoutFormatting: sendWithoutFormatting, lingoLinkOverride: output, completion: completion)
+                    }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+                        guard let self, self.lingoLinkRequest == request else { return }
+                        self.controllerInteraction.displayUndo(.info(title: nil, text: "正在翻译…", timeout: 1.5, customUndoText: nil))
+                    }
+                    client.translate(texts: [source], toLang: target, allowed: valid) { [weak self] result in
+                        guard let self, self.lingoLinkRequest == request else { return }
+                        self.lingoLinkRequest = nil
+                        guard valid() else {
+                            if self.view.window != nil {
+                                self.controllerInteraction.displayUndo(.info(title: nil, text: "草稿或聊天设置已变更，消息未发送", timeout: nil, customUndoText: nil))
+                            }
+                            return
+                        }
+                        if case let .success(texts) = result, let translated = texts.first {
+                            resume(translated == source ? effectiveInputText : NSAttributedString(string: translated))
+                        } else {
+                            self.controller?.present(textAlertController(context: self.context, title: "翻译失败", text: "消息尚未发送。取消后可修改或重新发送。", actions: [
+                                TextAlertAction(type: .genericAction, title: self.chatPresentationInterfaceState.strings.Common_Cancel, action: {}),
+                                TextAlertAction(type: .defaultAction, title: "发送原文", action: { resume(effectiveInputText) })
+                            ]), in: .window(.root))
+                        }
+                    }
+                    return
+                }
+            }
+
             let timestamp = CACurrentMediaTime()
             if self.lastSendTimestamp + 0.15 > timestamp {
                 return
@@ -5955,8 +6031,13 @@ class ChatControllerNode: ASDisplayNode, ASScrollViewDelegate {
                         guard let self, let textInputPanelNode = self.inputPanelNode as? ChatTextInputPanelNode else {
                             return
                         }
+                        if lingoLinkOverride != nil {
+                            guard textInputPanelNode.inputTextState.content == effectivePresentationInterfaceState.interfaceState.composeInputState.content,
+                                  self.chatPresentationInterfaceState.interfaceState.replyMessageSubject == effectivePresentationInterfaceState.interfaceState.replyMessageSubject,
+                                  self.chatPresentationInterfaceState.interfaceState.forwardMessageIds == effectivePresentationInterfaceState.interfaceState.forwardMessageIds else { return }
+                        }
                         self.collapseInput()
-                        
+
                         self.ignoreUpdateHeight = true
                         textInputPanelNode.text = ""
                         self.requestUpdateChatInterfaceState(.immediate, overrideThreadId == nil, { state in

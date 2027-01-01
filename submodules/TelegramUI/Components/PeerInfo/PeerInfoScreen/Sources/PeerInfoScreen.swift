@@ -180,6 +180,7 @@ enum PeerInfoSettingsSection {
     case dataAndStorage
     case appearance
     case language
+    case lingoLink
     case stickers
     case premium
     case premiumGift

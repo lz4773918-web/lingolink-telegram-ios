@@ -384,6 +384,22 @@ public class ChatMessageRichDataBubbleContentNode: ChatMessageBubbleContentNode 
             canDisplayTranslation = false
         }
 
+        if case .messageOptions? = item.associatedData.subject {
+        } else if let language = item.associatedData.lingoLinkLanguage,
+                  let text = LingoLinkMessageTranslation.visibleParts(item.message, kind: .rich, language: language)?.first {
+            let page = (showMoreExpanded ? attribute.fullInstantPage : nil) ?? attribute.instantPage
+            if page.isComplete {
+                let combined = InstantPage(blocks: page.blocks + [.divider, .paragraph(.plain(text))], media: page.media, isComplete: true, rtl: page.rtl, url: page.url, views: page.views, noAnimatePaths: page.noAnimatePaths)
+                return ResolvedRichDataContent(
+                    instantPage: combined,
+                    originalAttribute: attribute,
+                    key: .translated(language: language, attribute: ObjectIdentifier(attribute), page: ObjectIdentifier(page)),
+                    isTranslated: true,
+                    isTranslating: false
+                )
+            }
+        }
+
         if canDisplayTranslation, let translateToLanguage = item.associatedData.translateToLanguage {
             if let translation = item.message.attributes.first(where: { ($0 as? TranslationMessageAttribute)?.toLang == translateToLanguage }) as? TranslationMessageAttribute, let instantPage = translation.instantPage {
                 return ResolvedRichDataContent(

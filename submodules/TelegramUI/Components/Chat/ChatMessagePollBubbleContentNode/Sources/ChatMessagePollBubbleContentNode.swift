@@ -2785,7 +2785,14 @@ public class ChatMessagePollBubbleContentNode: ChatMessageBubbleContentNode {
                 var pollOptions: [TranslationMessageAttribute.Additional] = []
                 
                 var isTranslating = false
-                if let poll, let translateToLanguage = item.associatedData.translateToLanguage, !poll.text.isEmpty && incoming {
+                if let poll, let parts = LingoLinkMessageTranslation.visibleParts(item.message, kind: .poll, language: item.associatedData.lingoLinkLanguage), parts.count > poll.options.count {
+                    if parts[0] != poll.text { pollTitleText += "\n" + parts[0] }
+                    for (index, option) in poll.options.enumerated() {
+                        let translated = parts[index + 1]
+                        let combined = translated == option.text ? option.text : option.text + "\n" + translated
+                        pollOptions.append(TranslationMessageAttribute.Additional(text: combined, entities: option.entities))
+                    }
+                } else if let poll, let translateToLanguage = item.associatedData.translateToLanguage, !poll.text.isEmpty && incoming {
                     isTranslating = true
                     for attribute in item.message.attributes {
                         if let attribute = attribute as? TranslationMessageAttribute, !attribute.text.isEmpty, attribute.toLang == translateToLanguage {

@@ -1,7 +1,7 @@
 import UIKit
 import Display
 import AccountContext
-import SwiftSignalKit
+import PresentationDataUtils
 import TelegramPresentationData
 
 public final class LingoLinkResultController: ViewController {
@@ -9,13 +9,17 @@ public final class LingoLinkResultController: ViewController {
     private let original: String
     private let translated: String
     private let canCopy: Bool
+    private let scrollView = UIScrollView()
     private let copyButton = UIButton(type: .system)
 
     public init(context: AccountContext, original: String, translated: String, canCopy: Bool) {
         self.context = context
-        self.original = original; self.translated = translated; self.canCopy = canCopy
-        super.init(navigationBarPresentationData: nil)
-        self.title = "LingoLink 翻译"
+        self.original = original
+        self.translated = translated
+        self.canCopy = canCopy
+        let presentation = context.sharedContext.currentPresentationData.with { $0 }
+        super.init(navigationBarPresentationData: NavigationBarPresentationData(presentationData: presentation))
+        self.title = "双语对照"
     }
 
     required init(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
@@ -23,17 +27,9 @@ public final class LingoLinkResultController: ViewController {
     override public func loadDisplayNode() {
         self.displayNode = ViewControllerTracingNode()
         let theme = self.context.sharedContext.currentPresentationData.with { $0 }.theme.list
-        self.displayNode.backgroundColor = theme.plainBackgroundColor
-
-        let scrollView = UIScrollView()
-        scrollView.translatesAutoresizingMaskIntoConstraints = false
-        self.displayNode.view.addSubview(scrollView)
-        NSLayoutConstraint.activate([
-            scrollView.leadingAnchor.constraint(equalTo: self.displayNode.view.leadingAnchor),
-            scrollView.trailingAnchor.constraint(equalTo: self.displayNode.view.trailingAnchor),
-            scrollView.topAnchor.constraint(equalTo: self.displayNode.view.safeAreaLayoutGuide.topAnchor),
-            scrollView.bottomAnchor.constraint(equalTo: self.displayNode.view.bottomAnchor)
-        ])
+        self.displayNode.backgroundColor = theme.blocksBackgroundColor
+        self.scrollView.contentInsetAdjustmentBehavior = .never
+        self.displayNode.view.addSubview(self.scrollView)
 
         let content = UIStackView()
         content.axis = .vertical
@@ -48,25 +44,27 @@ public final class LingoLinkResultController: ViewController {
             content.widthAnchor.constraint(equalTo: scrollView.frameLayoutGuide.widthAnchor, constant: -36)
         ])
 
-        let heading = UILabel()
-        heading.text = "翻译结果"
-        heading.font = .systemFont(ofSize: 24, weight: .bold)
-        heading.textColor = theme.itemPrimaryTextColor
-        content.addArrangedSubview(heading)
-
         content.addArrangedSubview(self.makeTextCard(title: "原文", text: self.original, theme: theme))
         content.addArrangedSubview(self.makeTextCard(title: "译文", text: self.translated, theme: theme))
 
+        self.displayNodeDidLoad()
+        guard self.canCopy else { return }
         self.copyButton.setTitle("复制译文", for: .normal)
-        self.copyButton.setTitleColor(.white, for: .normal)
-        self.copyButton.titleLabel?.font = .systemFont(ofSize: 16, weight: .semibold)
-        self.copyButton.backgroundColor = theme.itemAccentColor
+        self.copyButton.setTitleColor(theme.itemCheckColors.foregroundColor, for: .normal)
+        self.copyButton.titleLabel?.font = .preferredFont(forTextStyle: .headline)
+        self.copyButton.titleLabel?.adjustsFontForContentSizeCategory = true
+        self.copyButton.backgroundColor = theme.itemCheckColors.fillColor
         self.copyButton.layer.cornerRadius = 11
-        self.copyButton.heightAnchor.constraint(equalToConstant: 48).isActive = true
-        self.copyButton.accessibilityLabel = "复制译文"
+        self.copyButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 48).isActive = true
         self.copyButton.addTarget(self, action: #selector(self.copyTranslation), for: .touchUpInside)
-        self.copyButton.isHidden = !self.canCopy
         content.addArrangedSubview(self.copyButton)
+    }
+
+    override public func containerLayoutUpdated(_ layout: ContainerViewLayout, transition: ContainedViewLayoutTransition) {
+        super.containerLayoutUpdated(layout, transition: transition)
+        let top = self.navigationLayout(layout: layout).navigationFrame.maxY
+        let width = min(640, max(0, layout.size.width - layout.safeInsets.left - layout.safeInsets.right))
+        self.scrollView.frame = CGRect(x: (layout.size.width - width) / 2, y: top, width: width, height: max(0, layout.size.height - top - layout.insets(options: []).bottom))
     }
 
     private func makeTextCard(title: String, text: String, theme: PresentationThemeList) -> UIView {
@@ -87,7 +85,9 @@ public final class LingoLinkResultController: ViewController {
         ])
         let titleLabel = UILabel()
         titleLabel.text = title
-        titleLabel.font = .systemFont(ofSize: 13, weight: .semibold)
+        titleLabel.font = .preferredFont(forTextStyle: .footnote)
+        titleLabel.adjustsFontForContentSizeCategory = true
+        titleLabel.accessibilityTraits.insert(.header)
         titleLabel.textColor = theme.itemSecondaryTextColor
         stack.addArrangedSubview(titleLabel)
         let bodyLabel = UILabel()
@@ -95,13 +95,17 @@ public final class LingoLinkResultController: ViewController {
         bodyLabel.font = .preferredFont(forTextStyle: .body)
         bodyLabel.textColor = theme.itemPrimaryTextColor
         bodyLabel.numberOfLines = 0
-        bodyLabel.isUserInteractionEnabled = true
+        bodyLabel.adjustsFontForContentSizeCategory = true
         stack.addArrangedSubview(bodyLabel)
         return card
     }
 
     @objc private func copyTranslation() {
+        guard self.canCopy else { return }
         UIPasteboard.general.string = self.translated
         self.copyButton.setTitle("已复制", for: .normal)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+            self?.copyButton.setTitle("复制译文", for: .normal)
+        }
     }
 }
