@@ -67,16 +67,12 @@ private final class LingoLinkSettingsController: ViewController, UITextFieldDele
         self.sections.translatesAutoresizingMaskIntoConstraints = false
         self.scroll.addSubview(self.sections)
         NSLayoutConstraint.activate([
-            self.sections.centerXAnchor.constraint(equalTo: self.scroll.frameLayoutGuide.centerXAnchor),
+            self.sections.leadingAnchor.constraint(equalTo: self.scroll.contentLayoutGuide.leadingAnchor, constant: 16),
+            self.sections.trailingAnchor.constraint(equalTo: self.scroll.contentLayoutGuide.trailingAnchor, constant: -16),
             self.sections.topAnchor.constraint(equalTo: self.scroll.contentLayoutGuide.topAnchor, constant: 20),
             self.sections.bottomAnchor.constraint(equalTo: self.scroll.contentLayoutGuide.bottomAnchor, constant: -24),
-            self.sections.widthAnchor.constraint(lessThanOrEqualToConstant: 600),
-            self.sections.widthAnchor.constraint(lessThanOrEqualTo: self.scroll.frameLayoutGuide.widthAnchor, constant: -32),
-            self.scroll.contentLayoutGuide.widthAnchor.constraint(equalTo: self.scroll.frameLayoutGuide.widthAnchor)
+            self.sections.widthAnchor.constraint(equalTo: self.scroll.frameLayoutGuide.widthAnchor, constant: -32)
         ])
-        let width = self.sections.widthAnchor.constraint(equalTo: self.scroll.frameLayoutGuide.widthAnchor, constant: -32)
-        width.priority = .defaultHigh
-        width.isActive = true
         self.configureCredentials()
         self.observing = (self.client.settingsSignal |> deliverOnMainQueue).startStrict(next: { [weak self] preferences in
             self?.render(preferences)
@@ -88,7 +84,9 @@ private final class LingoLinkSettingsController: ViewController, UITextFieldDele
         super.containerLayoutUpdated(layout, transition: transition)
         let top = self.navigationLayout(layout: layout).navigationFrame.maxY
         let bottom = layout.insets(options: [.input]).bottom
-        self.scroll.frame = CGRect(x: layout.safeInsets.left, y: top, width: max(0, layout.size.width - layout.safeInsets.left - layout.safeInsets.right), height: max(0, layout.size.height - top - bottom))
+        let available = max(0, layout.size.width - layout.safeInsets.left - layout.safeInsets.right)
+        let width = min(632, available)
+        self.scroll.frame = CGRect(x: layout.safeInsets.left + (available - width) / 2, y: top, width: width, height: max(0, layout.size.height - top - bottom))
         if self.email.isFirstResponder || self.password.isFirstResponder {
             let field = self.email.isFirstResponder ? self.email : self.password
             self.scroll.scrollRectToVisible(field.convert(field.bounds, to: self.scroll).insetBy(dx: 0, dy: -12), animated: false)
@@ -158,6 +156,7 @@ private final class LingoLinkSettingsController: ViewController, UITextFieldDele
         line.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 11, leading: 16, bottom: 11, trailing: 16)
         line.heightAnchor.constraint(greaterThanOrEqualToConstant: 48).isActive = true
         let name = self.label(title)
+        name.setContentHuggingPriority(.defaultLow, for: .horizontal)
         line.addArrangedSubview(name)
         if let toggle {
             name.isAccessibilityElement = false
@@ -168,8 +167,8 @@ private final class LingoLinkSettingsController: ViewController, UITextFieldDele
         if let value {
             let detail = self.label(value, color: self.theme.itemSecondaryTextColor)
             detail.textAlignment = .right
-            detail.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-            detail.setContentHuggingPriority(.required, for: .horizontal)
+            detail.setContentCompressionResistancePriority(UILayoutPriority(749), for: .horizontal)
+            detail.setContentHuggingPriority(UILayoutPriority(251), for: .horizontal)
             line.addArrangedSubview(detail)
         }
         guard let action else { return line }

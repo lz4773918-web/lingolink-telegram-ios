@@ -156,8 +156,11 @@ public final class LingoLinkHistory {
                 self.finished[key] = source
                 // Also remember a server-confirmed unchanged translation. Pure emoji,
                 // links and same-language text skipped locally never need a database write.
+                // Postbox's adapted encoder traps on the single-value container
+                // requested by the raw-value Kind enum. Store opaque JSON bytes.
                 guard source.parts.contains(where: { replacements[$0] != nil }),
-                      let value = EngineCodableEntry(Translation(source: source, parts: parts)) else { continue }
+                      let bytes = try? JSONEncoder().encode(Translation(source: source, parts: parts)) else { continue }
+                let value = EngineCodableEntry(data: bytes)
                 group.enter()
                 let _ = context.engine.messages.storeLocallyDerivedData(messageId: key.id, key: source.key(language: key.language), value: value).startStandalone(completed: {
                     group.leave()

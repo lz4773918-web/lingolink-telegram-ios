@@ -36,12 +36,13 @@ public struct LingoLinkMessageTranslation: Codable {
         }
 
         public func key(language: String) -> String {
-            return "lingolink.v1.\(self.kind.rawValue).\(language)"
+            return "lingolink.v2.\(self.kind.rawValue).\(language)"
         }
 
         public func cached(in message: EngineRawMessage, language: String) -> [String]? {
             guard let data = message.attributes.first(where: { $0 is DerivedDataMessageAttribute }) as? DerivedDataMessageAttribute,
-                  let entry = data.data[self.key(language: language)]?.get(LingoLinkMessageTranslation.self),
+                  let bytes = data.data[self.key(language: language)]?.data,
+                  let entry = try? JSONDecoder().decode(LingoLinkMessageTranslation.self, from: bytes),
                   entry.source == self, entry.parts.count == self.parts.count else { return nil }
             return entry.parts
         }

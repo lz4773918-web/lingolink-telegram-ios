@@ -21,9 +21,9 @@ public struct EngineRawMessage {
     let adAttribute: String?
 }
 
-struct LingoLinkMessageTranslation {
+struct LingoLinkMessageTranslation: Codable {
     enum Kind: Hashable { case text, poll, transcript, rich }
-    struct Source: Equatable {
+    struct Source: Codable, Equatable {
         let parts: [String]
         init?(message: EngineRawMessage, kind: Kind) { fatalError() }
         func cached(in message: EngineRawMessage, language: String) -> [String]? { fatalError() }
@@ -34,7 +34,7 @@ struct LingoLinkMessageTranslation {
 }
 
 struct EngineCodableEntry {
-    init?(_ translation: LingoLinkMessageTranslation) { fatalError() }
+    init(data: Data) { fatalError() }
 }
 
 public struct AccountContext {
