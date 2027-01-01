@@ -298,17 +298,15 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
     }
     private let firebaseRequestVerificationSecretStream = Promise<[String: String]>([:])
     
+    private var backgroundContainerIdentifier: String?
     private var urlSessions: [URLSession] = []
     private func urlSession(identifier: String) -> URLSession {
         if let existingSession = self.urlSessions.first(where: { $0.configuration.identifier == identifier }) {
             return existingSession
         }
         
-        let baseAppBundleId = Bundle.main.bundleIdentifier!
-        let appGroupName = "group.\(baseAppBundleId)"
-
         let configuration = URLSessionConfiguration.background(withIdentifier: identifier)
-        configuration.sharedContainerIdentifier = appGroupName
+        configuration.sharedContainerIdentifier = self.backgroundContainerIdentifier
         configuration.isDiscretionary = false
         let session = URLSession(configuration: configuration, delegate: self, delegateQueue: .main)
         self.urlSessions.append(session)
@@ -339,6 +337,49 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
     
     private var recaptchaClientsBySiteKey: [String: Promise<RecaptchaClient>] = [:]
         
+    private(set) var launchFailed = false
+    private var didPresentInitialScreen = false
+    private var startupNotice: UILabel?
+
+    // didFinishLaunching runs before the window belongs to a scene. An alert
+    // presented here can disappear, leaving only an empty window on screen.
+    private func stopLaunch(_ message: String) -> Bool {
+        self.launchFailed = true
+        NSLog("[LingoLink] Startup failed: %@", message)
+        self.mainWindow.hostView.containerView.backgroundColor = .systemBackground
+        self.showStartupNotice("暂时无法启动\n\n" + message)
+        return true
+    }
+
+    private func showStartupNotice(_ text: String) {
+        self.startupNotice?.removeFromSuperview()
+        let view = self.mainWindow.hostView.containerView
+        let label = UILabel()
+        label.text = text
+        label.isUserInteractionEnabled = false
+        label.numberOfLines = 0
+        label.textAlignment = .center
+        label.font = .preferredFont(forTextStyle: .body)
+        label.adjustsFontForContentSizeCategory = true
+        label.textColor = .label
+        label.translatesAutoresizingMaskIntoConstraints = false
+        self.startupNotice = label
+        view.insertSubview(label, at: 0)
+        NSLayoutConstraint.activate([
+            label.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 24),
+            label.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -24),
+            label.centerYAnchor.constraint(equalTo: view.safeAreaLayoutGuide.centerYAnchor)
+        ])
+    }
+
+    private func finishInitialPresentation() {
+        guard !self.didPresentInitialScreen else { return }
+        self.didPresentInitialScreen = true
+        self.startupNotice?.removeFromSuperview()
+        self.startupNotice = nil
+        NSLog("[LingoLink] Initial screen ready")
+    }
+
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         precondition(!testIsLaunched)
         testIsLaunched = true
@@ -561,10 +602,24 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
         
         let baseAppBundleId = Bundle.main.bundleIdentifier!
         let appGroupName = "group.\(baseAppBundleId)"
-        try! PasscodeEnvironment.shared.configure(PasscodeConfiguration(appGroupIdentifier: appGroupName, processRole: .mainApp, biometricKeychainService: walletBiometricKeychainService), privateAccessGroup: {
-            BuildConfig.keychainAccessGroup(baseAppBundleId: baseAppBundleId)
-        })
         let maybeAppGroupUrl = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupName)
+        self.backgroundContainerIdentifier = maybeAppGroupUrl == nil ? nil : appGroupName
+        if maybeAppGroupUrl == nil {
+            NSLog("[LingoLink] Using private application storage")
+        }
+        do {
+            let passcodeConfiguration = PasscodeConfiguration(
+                appGroupIdentifier: appGroupName,
+                processRole: .mainApp,
+                biometricKeychainService: walletBiometricKeychainService,
+                usesPrivateContainer: maybeAppGroupUrl == nil
+            )
+            try PasscodeEnvironment.shared.configure(passcodeConfiguration, privateAccessGroup: {
+                BuildConfig.keychainAccessGroup(baseAppBundleId: baseAppBundleId)
+            })
+        } catch {
+            return self.stopLaunch("无法初始化本机密码保护。请解锁 iPhone 后重新打开应用。")
+        }
         
         let buildConfig = BuildConfig(baseAppBundleId: baseAppBundleId)
         self.buildConfig = buildConfig
@@ -696,13 +751,11 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
         if let maybeAppGroupUrl {
             appGroupUrl = maybeAppGroupUrl
         } else {
-            appGroupUrl = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-                .appendingPathComponent("LingoLinkTelegram", isDirectory: true)
             do {
-                try FileManager.default.createDirectory(at: appGroupUrl, withIntermediateDirectories: true)
+                let support = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+                appGroupUrl = support.appendingPathComponent("LingoLinkTelegram", isDirectory: true)
             } catch {
-                Logger.shared.log("App", "Unable to create private application data directory: \(error)")
-                return true
+                return self.stopLaunch("无法打开应用存储目录。请检查 iPhone 的可用空间后重试。")
             }
         }
         
@@ -731,12 +784,29 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
         } else {
             rootPath = rootPathForBasePath(appGroupUrl.path)
         }
+        // The first read/write happens before TempBox and the asynchronous
+        // App Group migration. Create the actual database directory synchronously.
+        do {
+            var directory = URL(fileURLWithPath: rootPath, isDirectory: true)
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            if !hasAppGroupContainer {
+                var values = URLResourceValues()
+                values.isExcludedFromBackup = true
+                try directory.setResourceValues(values)
+            }
+        } catch {
+            return self.stopLaunch("无法准备本机聊天数据目录。请检查 iPhone 的可用空间后重试。")
+        }
         if !isUITest && hasAppGroupContainer {
             performAppGroupUpgrades(appGroupPath: appGroupUrl.path, rootPath: rootPath)
         }
         
         let deviceSpecificEncryptionParameters = BuildConfig.deviceSpecificEncryptionParameters(rootPath, baseAppBundleId: baseAppBundleId)
-        let encryptionParameters = ValueBoxEncryptionParameters(forceEncryptionIfNoSet: false, key: ValueBoxEncryptionParameters.Key(data: deviceSpecificEncryptionParameters.key)!, salt: ValueBoxEncryptionParameters.Salt(data: deviceSpecificEncryptionParameters.salt)!)
+        guard let databaseKey = ValueBoxEncryptionParameters.Key(data: deviceSpecificEncryptionParameters.key),
+              let databaseSalt = ValueBoxEncryptionParameters.Salt(data: deviceSpecificEncryptionParameters.salt) else {
+            return self.stopLaunch("无法初始化本机数据保护。请解锁 iPhone 后重试。")
+        }
+        let encryptionParameters = ValueBoxEncryptionParameters(forceEncryptionIfNoSet: false, key: databaseKey, salt: databaseSalt)
         
         TempBox.initializeShared(basePath: rootPath, processType: "app", launchSpecificId: Int64.random(in: Int64.min ... Int64.max))
         
@@ -765,13 +835,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
         }
         
         if !writeAbilityTestSuccess {
-            let alertController = UIAlertController(title: nil, message: "The device does not have sufficient free space.", preferredStyle: .alert)
-            alertController.addAction(UIAlertAction(title: "OK", style: .default, handler: { _ in
-                preconditionFailure()
-            }))
-            self.mainWindow?.presentNative(alertController)
-            
-            return true
+            return self.stopLaunch("无法写入聊天数据。请检查 iPhone 的可用空间后重新打开应用。")
         }
         
         let legacyLogs: [String] = [
@@ -1074,6 +1138,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
             try resetWalletLocalSecrets()
         })
         self.accountManager = accountManager
+        NSLog("[LingoLink] Account storage initialized")
 
         telegramUIDeclareEncodables()
         initializeAccountManagement()
@@ -1529,6 +1594,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
 
                     self.mainWindow.debugAction = nil
                     self.mainWindow.viewController = context.rootController
+                    self.finishInitialPresentation()
                     
                     #if DEBUG
                     if firstTime {
@@ -1627,6 +1693,7 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
                 |> deliverOnMainQueue).start(next: { _ in
                     progressDisposable.dispose()
                     self.mainWindow.present(context.rootController, on: .root)
+                    self.finishInitialPresentation()
                 }))
             } else {
                 authContextReadyDisposable.set(nil)
@@ -1743,8 +1810,10 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
         
         self.maybeCheckForUpdates()
         
-        if #available(iOS 13.0, *) {
-            let cleanupTaskId = "\(baseAppBundleId).cleanup"
+        let cleanupTaskId = "\(baseAppBundleId).cleanup"
+        if #available(iOS 13.0, *),
+           let taskIds = Bundle.main.object(forInfoDictionaryKey: "BGTaskSchedulerPermittedIdentifiers") as? [String],
+           taskIds.contains(cleanupTaskId) {
             
             BGTaskScheduler.shared.register(forTaskWithIdentifier: cleanupTaskId, using: DispatchQueue.main) { task in
                 Logger.shared.log("App \(self.episodeId)", "Executing cleanup task")
@@ -1924,6 +1993,17 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
 
         self.mainWindow?.updateDeviceMetrics()
         self.window?.makeKeyAndVisible()
+        guard !self.launchFailed else { return }
+
+        // A slow first launch must not block the login flow or cover the passcode UI.
+        if self.backgroundContainerIdentifier == nil && !self.didPresentInitialScreen {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 6.0) { [weak self] in
+                guard let self, !self.didPresentInitialScreen, self.startupNotice == nil,
+                      self.mainWindow.coveringView == nil, self.mainWindow.viewController == nil else { return }
+                NSLog("[LingoLink] Waiting for initial screen")
+                self.showStartupNotice("正在准备聊天数据…")
+            }
+        }
 
         for context in connectionOptions.urlContexts {
             let url = context.url

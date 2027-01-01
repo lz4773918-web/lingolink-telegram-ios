@@ -47,6 +47,26 @@ workflows:
           with open(".codemagic-build-config.json", "w", encoding="utf-8") as config_file:
               json.dump(config, config_file)
           PY
+      - name: Check iPhone Swift sources before the full build
+        script: |
+          set -euo pipefail
+          # Parse before downloading Metal or starting Bazel. The two ChatController
+          # files belong to distinct modules and must never share a compiler invocation.
+          sdk="$(xcrun --sdk iphoneos --show-sdk-path)"
+          check_swift() {
+            xcrun --sdk iphoneos swiftc -parse -sdk "$sdk" -target arm64-apple-ios15.0 "$@"
+          }
+          check_swift submodules/AccountContext/Sources/{ChatController,LingoLinkMessageTranslation}.swift
+          check_swift submodules/PasscodeCore/Sources/Passcode.swift
+          check_swift submodules/TranslateUI/Sources/*.swift
+          ui=submodules/TelegramUI
+          check_swift "$ui"/Sources/{AppDelegate,SceneDelegate,ChatController,ChatControllerContentData,ChatControllerNode,ChatHistoryListNode,ChatInterfaceStateContextMenus,ChatInterfaceStateNavigationButtons}.swift \
+            "$ui"/Sources/Chat/ChatController{LoadDisplayNode,NavigationButtonAction,OpenTranslateScreen}.swift
+          for component in ChatMessageInteractiveFileNode ChatMessagePollBubbleContentNode ChatMessageRichDataBubbleContentNode ChatMessageTextBubbleContentNode ChatNavigationButton; do
+            check_swift "$ui/Components/Chat/$component/Sources/$component.swift"
+          done
+          check_swift "$ui"/Components/PeerInfo/PeerInfoScreen/Sources/{PeerInfoScreen,PeerInfoScreenSettingsActions,PeerInfoSettingsItems}.swift
+          check_swift "$ui"/Components/PeerInfo/ProfileScreen/Sources/Settings/{SettingsActions,SettingsRowViews}.swift
       - name: Install Metal Toolchain
         script: xcodebuild -downloadComponent MetalToolchain
       - name: Generate current verification profiles

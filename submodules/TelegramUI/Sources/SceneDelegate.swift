@@ -33,7 +33,7 @@ import UIKit
             }
         }
         #endif
-        self.isPrimaryScene = true
+        self.isPrimaryScene = !appDelegate.launchFailed
         appDelegate.attach(scene: windowScene, connectionOptions: connectionOptions)
         self.window = appDelegate.window
     }
