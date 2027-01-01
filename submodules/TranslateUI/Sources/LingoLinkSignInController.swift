@@ -259,7 +259,11 @@ private final class LingoLinkSettingsController: ViewController, UITextFieldDele
         }
         let sheet = UIAlertController(title: reading ? "阅读语言" : "发送语言", message: self.peerKey == nil ? "默认语言" : "仅此聊天", preferredStyle: .actionSheet)
         let session = self.client.sessionId
-        func option(_ title: String, _ code: String?) {
+        var options: [(String, String?)] = languages.map { ($0.name, $0.code) }
+        if self.peerKey != nil {
+            options.insert(("跟随默认 · " + languageName(reading ? settings.reading : settings.sending), nil), at: 0)
+        }
+        for (title, code) in options {
             sheet.addAction(UIAlertAction(title: current == code ? "✓  " + title : title, style: .default, handler: { [weak self] _ in
                 guard let self, session == self.client.sessionId else { return }
                 self.client.updateSettings { preferences in
@@ -271,10 +275,6 @@ private final class LingoLinkSettingsController: ViewController, UITextFieldDele
                 }
             }))
         }
-        if self.peerKey != nil {
-            option("跟随默认 · " + languageName(reading ? settings.reading : settings.sending), nil)
-        }
-        for language in languages { option(language.name, language.code) }
         sheet.addAction(UIAlertAction(title: self.context.sharedContext.currentPresentationData.with { $0 }.strings.Common_Cancel, style: .cancel))
         sheet.popoverPresentationController?.sourceView = sender
         sheet.popoverPresentationController?.sourceRect = sender.bounds

@@ -112,7 +112,9 @@ public final class LingoLinkHistory {
         guard let language = batch.keys.first?.language else { return }
         self.running = true
         let jobs = batch
-        DispatchQueue.global(qos: .userInitiated).async {
+        // Match the main-queue capture. Even after the chat closes, dispatch
+        // the completion so it releases the pending keys for other chat views.
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             let texts = Array(Set(jobs.values.flatMap(\.parts).filter { lingoLinkNeedsTranslation($0, target: language) }))
             DispatchQueue.main.async { [weak self] in
                 let complete: (Result<[String], Error>) -> Void = { [weak self] result in
